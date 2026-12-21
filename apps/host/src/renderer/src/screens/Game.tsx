@@ -7,9 +7,16 @@ import { Win } from '../components/Win';
 import { audio } from '../audio';
 import { cursorClick, playReveal, playVoteBar, rowsIn, slideInCards, titleSlam, winPop, winsCascade } from '../motion';
 
-type Props = { room: RoomState; offset: number; onSkip: () => void; onControl: (a: HostControlAction) => void; onNewRoom: () => void };
+type Props = {
+  room: RoomState;
+  offset: number;
+  onSkip: () => void;
+  onControl: (a: HostControlAction) => void;
+  onHide: (answerId: string) => void;
+  onNewRoom: () => void;
+};
 
-export function GameStage({ room, offset, onSkip, onControl, onNewRoom }: Props) {
+export function GameStage({ room, offset, onSkip, onControl, onHide, onNewRoom }: Props) {
   // An older server sends no round kind: treat it as a main round.
   const g: GameView = { ...room.game!, roundKind: room.game!.roundKind ?? 'main', mainRound: room.game!.mainRound ?? room.game!.round };
   const byId = new Map(room.players.map((p) => [p.id, p]));
@@ -68,7 +75,7 @@ export function GameStage({ room, offset, onSkip, onControl, onNewRoom }: Props)
         {screen}
       </div>
       {g.endAfterRound && <div className="wrap-badge">⏏ Wrapping up after this round</div>}
-      {g.phase !== 'gameOver' && <HostMenu g={g} onSkip={onSkip} onControl={onControl} />}
+      {g.phase !== 'gameOver' && <HostMenu g={g} onSkip={onSkip} onControl={onControl} onHide={onHide} />}
     </div>
   );
 }
@@ -326,7 +333,20 @@ function ContinueDialog({ onControl, round }: { onControl: (a: HostControlAction
 }
 
 /** The host's way out: skip a phase, or end the game cleanly. */
-function HostMenu({ g, onSkip, onControl }: { g: GameView; onSkip: () => void; onControl: (a: HostControlAction) => void }) {
+/** Matches the server's HIDDEN_ANSWER. */
+const HIDDEN = '[answer hidden]';
+
+function HostMenu({
+  g,
+  onSkip,
+  onControl,
+  onHide,
+}: {
+  g: GameView;
+  onSkip: () => void;
+  onControl: (a: HostControlAction) => void;
+  onHide: (answerId: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const act = (a: HostControlAction) => {
@@ -336,10 +356,24 @@ function HostMenu({ g, onSkip, onControl }: { g: GameView; onSkip: () => void; o
     setConfirmEnd(false);
   };
   const inFinal = g.roundKind === 'final';
+  const onScreen = (g.phase === 'voting' || g.phase === 'reveal') && g.matchup ? g.matchup.answers.filter((a) => a.text !== HIDDEN) : [];
   return (
     <div className="host-controls">
       {open && (
         <Win title="game_menu" color="ink" className="host-menu">
+          {onScreen.map((a) => (
+            <button
+              key={a.id}
+              className="hide-answer"
+              onClick={() => {
+                audio.sfx('ui_click');
+                onHide(a.id);
+                setOpen(false);
+              }}
+            >
+              🙈 Hide “{a.text.length > 28 ? `${a.text.slice(0, 27)}…` : a.text}”
+            </button>
+          ))}
           {!inFinal && (
             <button onClick={() => act(g.endAfterRound ? 'cancelEndAfterRound' : 'endAfterRound')}>
               {g.endAfterRound ? '✓ Ending after this round (undo)' : 'End after this round'}

@@ -3,6 +3,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/** A shared store for clips (Supabase Storage), so a restart or a new server never pays for the same line twice. */
+export interface ClipStore {
+  get(id: string): Promise<Buffer | null>;
+  put(id: string, buf: Buffer): Promise<void>;
+}
+
 /**
  * Speech, dialogue and sound effects from ElevenLabs.
  * Every clip is keyed by a hash of its request, kept in memory (LRU) and on disk, and served at /tts/<id>.mp3,
@@ -17,7 +23,7 @@ export class Voicebox {
 
   constructor(
     private apiKey: string,
-    private opts: { concurrency?: number; cacheDir?: string; maxMem?: number } = {},
+    private opts: { concurrency?: number; cacheDir?: string; maxMem?: number; remote?: ClipStore | null } = {},
   ) {
     this.dir = opts.cacheDir ?? join(tmpdir(), 'zinger-tts');
     mkdirSync(this.dir, { recursive: true });
@@ -32,6 +38,24 @@ export class Voicebox {
     const buf = readFileSync(f);
     this.remember(id, buf);
     return buf;
+  }
+
+  /** Like get(), but also looks in the shared store (for the /tts route after a restart). */
+  async load(id: string): Promise<Buffer | null> {
+    const local = this.get(id);
+    if (local || !/^[a-f0-9]{32}$/.test(id) || !this.opts.remote) return local;
+    const buf = await this.opts.remote.get(id).catch(() => null);
+    if (buf) this.keep(id, buf);
+    return buf;
+  }
+
+  private keep(id: string, buf: Buffer) {
+    this.remember(id, buf);
+    try {
+      writeFileSync(join(this.dir, `${id}.mp3`), buf);
+    } catch {
+      /* the disk cache is only a cache */
+    }
   }
 
   speak(text: string, voiceId: string, model: string, prio = 1) {
@@ -59,12 +83,13 @@ export class Voicebox {
   private async make(prio: number, path: string, body: object): Promise<string> {
     const id = createHash('sha256').update(path).update(JSON.stringify(body)).digest('hex').slice(0, 32);
     if (this.get(id)) return id;
+    if (await this.load(id)) return id; // made before, by this server or an earlier one
     await this.slot(prio);
     try {
       if (this.get(id)) return id;
       const buf = await this.post(path, body);
-      this.remember(id, buf);
-      writeFileSync(join(this.dir, `${id}.mp3`), buf);
+      this.keep(id, buf);
+      void this.opts.remote?.put(id, buf).catch((e) => console.warn('[tts] could not save a clip:', (e as Error).message));
       return id;
     } finally {
       this.running--;

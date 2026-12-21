@@ -3,10 +3,12 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { Assistant } from './ai/assistant';
 import { attachIo } from './io';
 import { Voicebox } from './show/tts';
 import { Writer } from './show/writer';
 import { makeStore } from './store';
+import { supabaseClips } from './store/clips';
 
 const port = Number(process.env.PORT ?? 3001);
 const hostToken = process.env.HOST_TOKEN;
@@ -23,9 +25,11 @@ const http = createServer(app);
 const store = makeStore();
 // The live MC needs ElevenLabs to speak; without Claude it falls back to stock lines.
 const show = process.env.ELEVENLABS_API_KEY
-  ? { voice: new Voicebox(process.env.ELEVENLABS_API_KEY, { cacheDir: process.env.TTS_CACHE_DIR }), writer: new Writer(process.env.ANTHROPIC_API_KEY) }
+  ? { voice: new Voicebox(process.env.ELEVENLABS_API_KEY, { cacheDir: process.env.TTS_CACHE_DIR, remote: supabaseClips() }), writer: new Writer(process.env.ANTHROPIC_API_KEY) }
   : null;
-const { rooms, resume } = attachIo(http, { hostToken, publicUrl, store, show });
+// Claude backstage works with or without the voice: fresh prompts, safety answers, moderation.
+const ai = new Assistant(process.env.ANTHROPIC_API_KEY);
+const { rooms, resume } = attachIo(http, { hostToken, publicUrl, store, show, ai });
 
 const hostAuth: express.RequestHandler = (req, res, next) => {
   const given = req.header('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
@@ -52,12 +56,12 @@ app.get('/api/history/:id', hostAuth, async (req, res) => {
 });
 
 app.get('/healthz', (_req, res) => {
-  res.json({ ok: true, rooms: rooms.size, store: store.kind, mc: show ? (show.writer.enabled ? 'live' : 'stock-lines') : 'off' });
+  res.json({ ok: true, rooms: rooms.size, store: store.kind, ai: ai.enabled, mc: show ? (show.writer.enabled ? 'live' : 'stock-lines') : 'off' });
 });
 
 // The MC's generated audio (ids are hashes of the request; unguessable enough and harmless).
-app.get('/tts/:id.mp3', (req, res) => {
-  const buf = show?.voice.get(String(req.params.id));
+app.get('/tts/:id.mp3', async (req, res) => {
+  const buf = (await show?.voice.load(String(req.params.id))) ?? null;
   if (!buf) return void res.status(404).end();
   res.setHeader('Content-Type', 'audio/mpeg');
   res.setHeader('Cache-Control', 'public, max-age=86400, immutable');

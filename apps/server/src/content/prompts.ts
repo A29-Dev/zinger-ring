@@ -35,6 +35,8 @@ export class PromptDeck {
   /** Player-written prompts for this game, not dealt yet. */
   private room: PackItem[] = [];
   private library: PackItem[] = [];
+  /** Prompts Claude wrote for this game. */
+  private fresh: PackItem[] = [];
 
   constructor(
     private rating: RoomSettings['rating'],
@@ -71,6 +73,19 @@ export class PromptDeck {
     this.library = shuffle(ok, this.rng);
   }
 
+  /** Prompts Claude wrote for this game: dealt after the players' own (and the Custom pack), before the bank. */
+  addFresh(texts: string[]) {
+    const known = new Set([...this.used, ...this.fresh.map((f) => f.text.toLowerCase())]);
+    const add = texts.filter((t) => !known.has(t.toLowerCase())).map((text) => ({ text, authorName: null }));
+    this.fresh = shuffle([...this.fresh, ...add], this.rng);
+    return add.length;
+  }
+
+  /** Fresh prompts not dealt yet. */
+  freshLeft(): number {
+    return this.fresh.filter((f) => !this.used.has(f.text.toLowerCase())).length;
+  }
+
   /** Player-written prompts still to be dealt (write-your-own plays until this is 0). */
   customLeft(): number {
     return this.room.filter((r) => !this.used.has(r.text.toLowerCase())).length;
@@ -98,7 +113,7 @@ export class PromptDeck {
 
   private drawOne(): DealtPrompt {
     const own = this.nextFrom(this.room);
-    const item = own ?? (this.pack === 'custom' ? this.nextFrom(this.library) : null);
+    const item = own ?? (this.pack === 'custom' ? this.nextFrom(this.library) : null) ?? this.nextFrom(this.fresh);
     if (item) {
       this.used.add(item.text.toLowerCase());
       return { text: item.text, author: item.authorName, authorId: item.authorId ?? null };

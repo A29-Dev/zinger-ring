@@ -10,18 +10,21 @@ import {
   PlayerAnswer,
   PlayerHotSeat,
   PlayerPrompt,
+  HostHideAnswer,
   PlayerJoin,
   PlayerVote,
   PlayerVotes,
   HostControl,
   RoomSettings,
   cleanName,
+  failsWordList,
   type ClientToServerEvents,
   type ServerToClientEvents,
 } from '@zinger/shared';
 import { makeRoomCode } from './codes';
 import { Room, type ShowServices } from './room';
 import type { Store } from './store';
+import type { Assistant } from './ai/assistant';
 
 interface SocketData {
   code?: string;
@@ -41,6 +44,8 @@ export interface IoOptions {
   resumeWindowMs?: number;
   /** The live MC; null runs silent games. */
   show?: ShowServices | null;
+  /** Claude backstage (fresh prompts, safety answers, moderation); null uses the word lists and bank only. */
+  ai?: Assistant | null;
 }
 
 function tokenOk(given: string, expected: string): boolean {
@@ -72,6 +77,9 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
   /** Hook a room up to the socket layer (cues go to its host only). */
   const wire = (room: Room) => {
     room.show = opts.show ?? null;
+    room.ai = opts.ai ?? null;
+    // Start on fresh prompts while people join, so even round one can use some.
+    if (room.phase === 'lobby') room.forgePrompts(12);
     room.onCue = (cue) => {
       if (room.hostSocketId) io.to(room.hostSocketId).emit('show:cue', cue);
     };
@@ -173,6 +181,12 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       }
     });
 
+    socket.on('host:hideAnswer', (raw) => {
+      const room = roomOf();
+      const p = HostHideAnswer.safeParse(raw);
+      if (room?.game && socket.data.kind === 'host' && p.success) room.game.hideAnswer(p.data.answerId);
+    });
+
     socket.on('host:addBots', (raw) => {
       const room = roomOf();
       const p = HostAddBots.safeParse(raw);
@@ -185,7 +199,7 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       const p = PlayerAnswer.safeParse(raw);
       const me = room?.findBySocket(socket.id);
       if (!room?.game || !me || !p.success) return ack({ ok: false, error: 'Not now' });
-      const r = room.game.submitAnswer(me.id, p.data.promptId, p.data.text);
+      const r = room.submitAnswer(me.id, p.data.promptId, p.data.text);
       ack(r.ok ? { ok: true, data: null } : r);
     });
 
@@ -204,11 +218,15 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       ack(r.ok ? { ok: true, data: null } : r);
     });
 
-    socket.on('player:prompt', (raw, ack) => {
+    socket.on('player:prompt', async (raw, ack) => {
       const room = roomOf();
       const p = PlayerPrompt.safeParse(raw);
       const me = room?.findBySocket(socket.id);
       if (!room || !me || !p.success) return ack({ ok: false, error: 'Not now' });
+      if (opts.ai?.enabled && !failsWordList(p.data.text, room.settings.rating)) {
+        const v = await opts.ai.moderate([{ kind: 'prompt', text: p.data.text }], room.settings.rating, 3500);
+        if (v && !v[0].allowed) return ack({ ok: false, error: 'Try a different prompt' });
+      }
       const r = room.addPrompt(me.id, p.data.text);
       ack(r.ok ? { ok: true, data: { mine: r.mine } } : r);
     });
@@ -229,13 +247,19 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       ack(r.ok ? { ok: true, data: null } : r);
     });
 
-    socket.on('player:join', (raw, ack) => {
+    socket.on('player:join', async (raw, ack) => {
       const p = PlayerJoin.safeParse(raw);
       if (!p.success) return ack({ ok: false, error: 'Check the room code' });
       const room = rooms.get(p.data.code);
       if (!room) return ack({ ok: false, error: "That room doesn't exist" });
       const name = cleanName(p.data.name);
       if (!name.ok) return ack({ ok: false, error: name.reason });
+      if (failsWordList(name.name, room.settings.rating)) return ack({ ok: false, error: 'Pick a different name' });
+      // Claude checks new names (not someone rejoining their seat); if it is slow or down, the name goes through.
+      if (opts.ai?.enabled && !room.findByDevice(p.data.deviceToken)) {
+        const v = await opts.ai.moderate([{ kind: 'name', text: name.name }], room.settings.rating, 3000);
+        if (v && !v[0].allowed) return ack({ ok: false, error: 'Pick a different name' });
+      }
       const res = room.join({ name: name.name, avatar: p.data.avatar, deviceToken: p.data.deviceToken, socketId: socket.id });
       if (!res.ok) return ack({ ok: false, error: res.error });
       socket.data = { code: room.code, kind: 'player' };

@@ -226,6 +226,7 @@ export const HostControl = z.object({
 export type HostControlAction = z.infer<typeof HostControl>['action'];
 export const PlayerHotSeat = z.object({ text: z.string().max(500) });
 /** A prompt a player wrote (lobby, or the write-your-own phase). */
+export const HostHideAnswer = z.object({ answerId: z.string().max(40) });
 export const PlayerPrompt = z.object({ text: z.string().max(500) });
 export const HostCueDone = z.object({ id: z.string().max(64) });
 
@@ -252,6 +253,8 @@ export interface ClientToServerEvents {
   'host:startGame': () => void;
   'host:skip': () => void;
   'host:control': (p: z.input<typeof HostControl>) => void;
+  /** Blank out an answer on screen (it then scores like a safety answer). */
+  'host:hideAnswer': (p: z.input<typeof HostHideAnswer>) => void;
   'host:addBots': (p: z.input<typeof HostAddBots>) => void;
   'host:cueDone': (p: z.input<typeof HostCueDone>) => void;
   'player:prompt': (p: z.input<typeof PlayerPrompt>, ack: (r: Ack<{ mine: number }>) => void) => void;

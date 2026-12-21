@@ -85,7 +85,8 @@ export interface GameDeps {
   };
   /** Write-your-own: prompts this player still has to write. */
   promptsToWrite?: (playerId: string) => number;
-  safetyAnswer: () => string;
+  /** A stock answer for someone who ran out of time (Claude's for this prompt when there is one). */
+  safetyAnswer: (prompt?: string) => string;
   rng?: Rng;
   now?: () => number;
   /** Someone in the hot seat answered (or ran out of time: text null). */
@@ -122,6 +123,8 @@ interface Matchup {
   audienceVotes: Map<string, string[]>;
   results?: AnswerResult[];
 }
+
+export const HIDDEN_ANSWER = '[answer hidden]';
 
 const asList = (v: string | string[]) => (Array.isArray(v) ? v : [v]);
 
@@ -275,6 +278,10 @@ export class Game {
       answers: m.order.map((p) => ({ playerId: p, ...(m.answers.get(p) ?? { text: '', isSafety: false }) })),
       results: m.results ?? null,
     };
+  }
+
+  matchupIndexOf(matchupId: string) {
+    return this.matchups.findIndex((m) => m.id === matchupId);
   }
 
   get matchupCount() {
@@ -541,13 +548,49 @@ export class Game {
     return { ok: true };
   }
 
+  /**
+   * Moderation said no: swap the answer for a safety answer (half points), before anyone sees it.
+   * Returns false if it is too late (votes have started on it) or the answer changed since it was checked.
+   */
+  censorAnswer(matchupId: string, playerId: string, checkedText: string): boolean {
+    const m = this.matchups.find((x) => x.id === matchupId);
+    const a = m?.answers.get(playerId);
+    if (!m || !a || a.isSafety || a.text !== checkedText) return false;
+    const idx = this.matchups.indexOf(m);
+    const notShownYet = this.phase === 'writing' || ((this.phase === 'voting' || this.phase === 'reveal') && idx > this.matchIdx);
+    if (!notShownYet) {
+      // Already on screen: hide it instead. Past matchups are left alone.
+      return idx === this.matchIdx && (this.phase === 'voting' || this.phase === 'reveal') ? this.hide(m, playerId) : false;
+    }
+    m.answers.set(playerId, { text: this.deps.safetyAnswer(m.prompt), isSafety: true });
+    this.deps.onChange();
+    return true;
+  }
+
+  /** The host's "hide answer" button: the answer on screen is blanked out and scores like a safety answer. */
+  hideAnswer(answerId: string): boolean {
+    const m = this.current();
+    if (!m || (this.phase !== 'voting' && this.phase !== 'reveal')) return false;
+    const i = Number(answerId.slice(m.id.length + 1));
+    if (!answerId.startsWith(`${m.id}a`) || !Number.isInteger(i) || !m.order[i]) return false;
+    return this.hide(m, m.order[i]);
+  }
+
+  private hide(m: Matchup, playerId: string) {
+    const a = m.answers.get(playerId);
+    if (!a || a.text === HIDDEN_ANSWER) return false;
+    m.answers.set(playerId, { text: HIDDEN_ANSWER, isSafety: true });
+    this.deps.onChange();
+    return true;
+  }
+
   private allAnswered() {
     return this.matchups.every((m) => m.players.every((p) => m.answers.has(p)));
   }
 
   private fillSafetyAnswers() {
     for (const m of this.matchups)
-      for (const p of m.players) if (!m.answers.has(p)) m.answers.set(p, { text: this.deps.safetyAnswer(), isSafety: true });
+      for (const p of m.players) if (!m.answers.has(p)) m.answers.set(p, { text: this.deps.safetyAnswer(m.prompt), isSafety: true });
     this.deps.record?.({
       kind: 'answers',
       round: this.round,

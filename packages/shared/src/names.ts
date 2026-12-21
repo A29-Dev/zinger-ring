@@ -43,3 +43,20 @@ export function isBlocked(raw: string): boolean {
     .map(squash)
     .some((w) => PROMPT_BLOCKED.some((re) => re.test(w)));
 }
+
+/** Swearing and crude words kept out of Family games (adult games allow them). Matched per word. */
+const FAMILY_BLOCKED = [/^fuck/, /^shit(s|e|ty|head|hole|ting|ter)?$/, /^cunt/, /^cock(s)?$/, /^dick(s|head)?$/, /^puss(y|ies)$/, /^twat/, /^wank/, /^bollock/, /^bitch/, /^bastard/, /^arse(hole)?s?$/, /^asshole/, /^porn/, /^dildo/, /^tits?$/, /^boob/, /^cum$/, /^jizz/, /^horny$/, /^slut/, /^whore/, /^bellend/, /^prick(s)?$/, /^bugger/, /^sex(y)?$/, /^nude/, /^naked$/, /^penis/, /^vagina/, /^anal$/, /^cocaine/, /^weed$/];
+
+/** True if the text has something a Family game keeps out (plus everything isBlocked catches). */
+export function isFamilyUnsafe(raw: string): boolean {
+  if (isBlocked(raw)) return true;
+  return raw
+    .split(/\s+/)
+    .map(squash)
+    .some((w) => FAMILY_BLOCKED.some((re) => re.test(w)));
+}
+
+/** The word-list check for a rating: slurs always, swearing too in Family games. */
+export function failsWordList(raw: string, rating: 'adult' | 'family'): boolean {
+  return rating === 'family' ? isFamilyUnsafe(raw) : isBlocked(raw);
+}

@@ -1,9 +1,10 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { isBlocked, PROMPT_MAX, PROMPT_MIN, PROMPTS_EACH, type Avatar, type Cue, type Role, type RoomSettings, type RoomState } from '@zinger/shared';
+import { failsWordList, PROMPT_MAX, PROMPT_MIN, PROMPTS_EACH, type Avatar, type Cue, type Role, type RoomSettings, type RoomState } from '@zinger/shared';
 import { BOT_ANSWERS, BOT_NAMES, SAFETY_ANSWERS } from './content/answers';
 import { PromptDeck } from './content/prompts';
 import { BotDriver } from './game/bots';
 import { Game, type GameRecord, type Seat } from './game/game';
+import type { Assistant } from './ai/assistant';
 import { Director } from './show/director';
 import type { Voicebox } from './show/tts';
 import type { Writer } from './show/writer';
@@ -60,6 +61,13 @@ export class Room {
   /** The group's saved prompts (the Custom pack); null until loaded. */
   library: LibraryPrompt[] | null = null;
   private botPromptTimers: ReturnType<typeof setTimeout>[] = [];
+  /** Claude backstage: fresh prompts, safety answers, moderation. Set by the socket layer. */
+  ai: Assistant | null = null;
+  private forging = false;
+  /** Claude's safety answers by prompt, used up one at a time. */
+  private safety = new Map<string, string[]>();
+  private modQueue: { matchupId: string; playerId: string; text: string; prompt: string }[] = [];
+  private modTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     readonly code: string,
@@ -99,7 +107,7 @@ export class Room {
     const text = raw.normalize('NFKC').replace(/\s+/g, ' ').trim();
     if (text.length < PROMPT_MIN) return { ok: false, error: `At least ${PROMPT_MIN} characters` };
     if (text.length > PROMPT_MAX) return { ok: false, error: `At most ${PROMPT_MAX} characters` };
-    if (isBlocked(text)) return { ok: false, error: 'Try a different prompt' };
+    if (failsWordList(text, this.settings.rating)) return { ok: false, error: 'Try a different prompt' };
     if (this.promptsBy(playerId) >= PROMPTS_PER_PLAYER_MAX) return { ok: false, error: `That's ${PROMPTS_PER_PLAYER_MAX} — plenty!` };
     if (this.roomPrompts.some((p) => p.text.toLowerCase() === text.toLowerCase())) return { ok: false, error: 'Someone already wrote that one' };
     this.touch();
@@ -120,6 +128,91 @@ export class Room {
         (e) => console.warn(`[${this.code}] could not save a prompt:`, (e as Error).message),
       );
     }
+  }
+
+  // ---------- Claude backstage ----------
+
+  /** Ask Claude for fresh prompts in the background; they are dealt when they arrive. */
+  forgePrompts(count: number) {
+    if (!this.ai?.enabled || this.forging || this.settings.promptPack === 'writeYourOwn' || count <= 0) return;
+    this.forging = true;
+    const players = this.phase === 'lobby' ? [] : this.seated().filter((p) => !p.isBot).map((p) => p.name);
+    const avoid = [...(this.deck?.usedPrompts() ?? []), ...this.pendingFresh.map((f) => f.toLowerCase())];
+    void this.ai
+      .freshPrompts({ rating: this.settings.rating, count, players, avoid })
+      .then((out) => {
+        if (!out) return;
+        const ok = out.prompts
+          .map((t) => t.replace(/\s+/g, ' ').trim())
+          .filter((t) => t.length >= 8 && t.length <= PROMPT_MAX && !failsWordList(t, this.settings.rating));
+        if (this.deck) this.deck.addFresh(ok);
+        else this.pendingFresh.push(...ok);
+        if (process.env.SHOW_DEBUG) console.log(`[${this.code}] ${ok.length} fresh prompts (${out.theme})`);
+      })
+      .finally(() => (this.forging = false));
+  }
+  /** Fresh prompts that arrived before the game (and its deck) existed. */
+  private pendingFresh: string[] = [];
+
+  /** While players write, Claude writes this round's safety answers, so nobody waits at the deadline. */
+  private prepareSafety() {
+    const g = this.game;
+    if (!this.ai?.enabled || !g) return;
+    const prompts = Array.from({ length: g.matchupCount }, (_, i) => g.matchupDetail(i)!.prompt).filter((p) => !this.safety.has(p));
+    if (!prompts.length) return;
+    void this.ai.safetyAnswers(prompts, this.settings.rating).then((out) =>
+      out?.forEach((pair, i) => {
+        const ok = pair.map((a) => a.trim().slice(0, 80)).filter((t) => t && !failsWordList(t, this.settings.rating));
+        if (ok.length) this.safety.set(prompts[i], [...new Set(ok)]);
+      }),
+    );
+  }
+
+  private safetyFor(prompt?: string) {
+    return (prompt && this.safety.get(prompt)?.shift()) || pick(SAFETY_ANSWERS);
+  }
+
+  private onGamePhase() {
+    const g = this.game;
+    if (!g) return;
+    if (g.phase === 'writing') this.prepareSafety();
+    // During voting, top up fresh prompts for the rounds still to come.
+    if (g.phase === 'voting' && g.kind === 'main' && (this.deck?.freshLeft() ?? 0) < this.seated().length + 1) {
+      this.forgePrompts(this.seated().length * 2 + 2);
+    }
+  }
+
+  /** A player's answer: word list now, Claude's check right after (a flagged answer is swapped before anyone sees it). */
+  submitAnswer(playerId: string, promptId: string, raw: string): { ok: true } | { ok: false; error: string } {
+    if (!this.game) return { ok: false, error: 'Not now' };
+    if (failsWordList(raw, this.settings.rating))
+      return { ok: false, error: this.settings.rating === 'family' ? 'Keep it family-friendly!' : 'Try a different answer' };
+    const r = this.game.submitAnswer(playerId, promptId, raw);
+    if (r.ok && this.ai?.enabled) {
+      const m = this.game.matchupDetail(this.game.matchupIndexOf(promptId));
+      const mine = m?.answers.find((a) => a.playerId === playerId);
+      if (m && mine) this.queueModeration({ matchupId: promptId, playerId, text: mine.text, prompt: m.prompt });
+    }
+    return r;
+  }
+
+  private queueModeration(item: { matchupId: string; playerId: string; text: string; prompt: string }) {
+    this.modQueue.push(item);
+    // Batch answers that land close together into one call.
+    this.modTimer ??= setTimeout(() => {
+      this.modTimer = null;
+      const batch = this.modQueue.splice(0);
+      void this.ai!
+        .moderate(batch.map((b) => ({ kind: 'answer' as const, text: b.text, prompt: b.prompt })), this.settings.rating, 6000)
+        .then((verdicts) =>
+          verdicts?.forEach((v, i) => {
+            if (v.allowed || !this.game) return;
+            const b = batch[i];
+            const done = this.game.censorAnswer(b.matchupId, b.playerId, b.text);
+            console.log(`[${this.code}] moderation removed an answer (${v.reason})${done ? '' : ' — too late to swap'}`);
+          }),
+        );
+    }, 700);
   }
 
   /** Write-your-own: bots write their prompts (borrowed from the bank) over a few seconds. */
@@ -227,12 +320,13 @@ export class Room {
       onPhase: () => {
         this.saveSnapshot();
         this.director?.onPhase();
+        this.onGamePhase();
       },
       onHotSeatAnswer: (id: string, text: string | null) => this.director?.onHotSeatAnswer(id, text),
       record: (r: GameRecord) => this.onRecord(r),
       prompts: this.deck!,
       promptsToWrite: (id: string) => Math.max(0, PROMPTS_EACH - this.promptsBy(id)),
-      safetyAnswer: () => pick(SAFETY_ANSWERS),
+      safetyAnswer: (prompt?: string) => this.safetyFor(prompt),
     };
   }
 
@@ -303,9 +397,13 @@ export class Room {
     this.deck = new PromptDeck(this.settings.rating, Math.random, [], this.settings.promptPack);
     this.deck.addRoomPrompts(this.roomPrompts);
     if (this.settings.promptPack === 'custom' && this.library) this.deck.setLibrary(this.library);
+    this.deck.addFresh(this.pendingFresh.splice(0));
     this.makeDirector();
     this.game = new Game(this.settings, this.gameDeps());
     this.game.start();
+    // Prompts written for these players, for the rounds after the first.
+    const rounds = this.settings.mainRounds === 'unlimited' ? 2 : this.settings.mainRounds;
+    this.forgePrompts(Math.min(40, this.seated().length * Math.max(1, rounds - 1) + 2));
     if (this.game.phase === 'promptWriting') {
       this.botsWritePrompts();
       // Lobby prompts may already cover everyone.
@@ -351,6 +449,7 @@ export class Room {
     this.game?.stop();
     this.bots.stop();
     this.botPromptTimers.forEach(clearTimeout);
+    if (this.modTimer) clearTimeout(this.modTimer);
   }
 
   touch() {

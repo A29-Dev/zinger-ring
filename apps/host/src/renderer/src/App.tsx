@@ -98,6 +98,7 @@ export function App() {
         {room?.game ? (
           <GameStage room={room} offset={offset} onSkip={() => sock.current?.emit('host:skip')}
             onControl={(action) => sock.current?.emit('host:control', { action })}
+            onHide={(answerId) => sock.current?.emit('host:hideAnswer', { answerId })}
             onNewRoom={leaveRoom}
           />
         ) : room ? (
