@@ -1,0 +1,16 @@
+{
+  "name": "zinger-ring",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@9.15.9",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev:server": "pnpm --filter @zinger/server dev",
+    "dev:phone": "pnpm --filter @zinger/phone dev",
+    "dev:host": "pnpm --filter @zinger/host dev",
+    "build": "pnpm --filter @zinger/phone build && pnpm --filter @zinger/server build",
+    "start": "pnpm --filter @zinger/server start",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --if-present test"
+  }
+}

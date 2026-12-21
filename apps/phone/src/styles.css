@@ -1,0 +1,32 @@
+/* Placeholder styling until the Phase 8 art direction. */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body, #root { margin: 0; height: 100%; }
+body {
+  background: #1b1430;
+  color: #fff;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 18px;
+  overscroll-behavior: none;
+}
+.screen { min-height: 100%; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 16px; }
+.logo { text-align: center; font-size: 40px; margin: 16px 0 0; letter-spacing: -1px; color: #ffe156; }
+.card { background: #2a2147; border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.card.center { align-items: center; text-align: center; flex: 1; justify-content: center; }
+label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+input { font-size: 22px; padding: 14px; border-radius: 12px; border: 2px solid #4a3d75; background: #140f25; color: #fff; outline: none; }
+input:focus { border-color: #ffe156; }
+.code-input { text-transform: uppercase; letter-spacing: 8px; font-size: 32px; text-align: center; font-weight: 800; }
+.avatar-pick, .color-pick { display: flex; justify-content: space-between; gap: 8px; }
+.avatar-opt { background: #140f25; border: 3px solid transparent; border-radius: 14px; padding: 6px; flex: 1; display: grid; place-items: center; }
+.avatar-opt.on { border-color: #ffe156; }
+.swatch { width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; }
+.swatch.on { border-color: #fff; }
+button.big { font-size: 24px; font-weight: 800; padding: 18px; border-radius: 16px; border: none; background: #ffe156; color: #1b1430; min-height: 64px; }
+button.big:disabled { opacity: 0.4; }
+button.big:active:not(:disabled) { transform: scale(0.97); }
+.error { color: #ff8095; margin: 0; font-weight: 600; }
+.topbar { display: flex; justify-content: space-between; font-weight: 800; font-size: 20px; letter-spacing: 2px; }
+.status { font-size: 22px; margin: 0; }
+.hint { opacity: 0.6; margin: 0; }
+.vip { background: #ffe156; color: #1b1430; font-weight: 900; padding: 4px 14px; border-radius: 999px; margin: 0; }
+.banner { position: fixed; top: 0; left: 0; right: 0; background: #ff5d73; text-align: center; padding: 6px; font-weight: 700; z-index: 10; }

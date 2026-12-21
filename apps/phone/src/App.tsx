@@ -1,0 +1,196 @@
+import { useEffect, useRef, useState } from 'react';
+import { GAME_NAME, MIN_PLAYERS, NAME_MAX, type Avatar, type Role, type RoomState } from '@zinger/shared';
+import { deviceToken, socket, vibrate } from './socket';
+
+const COLORS = ['#ff5d73', '#ffb347', '#ffe156', '#5be37d', '#4cc9f0', '#7b6cff', '#f15bb5', '#c9c9c9'];
+const PRESETS = ['blob', 'spike', 'square', 'star'];
+
+type Session = { code: string; name: string; avatar: Avatar };
+
+function codeFromUrl(): string {
+  const m = location.pathname.match(/^\/join\/([a-zA-Z]{4})/);
+  return m ? m[1].toUpperCase() : '';
+}
+
+function loadSession(): Session | null {
+  try {
+    return JSON.parse(localStorage.getItem('zr.session') ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+export function App() {
+  const saved = loadSession();
+  const urlCode = codeFromUrl();
+  const [code, setCode] = useState(urlCode || saved?.code || '');
+  const [name, setName] = useState(saved?.name ?? '');
+  const [avatar, setAvatar] = useState<Avatar>(saved?.avatar ?? { preset: 'blob', color: COLORS[Math.floor(Math.random() * COLORS.length)] });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [me, setMe] = useState<{ playerId: string; role: Role } | null>(null);
+  const [room, setRoom] = useState<RoomState | null>(null);
+  const [connected, setConnected] = useState(socket.connected);
+  const session = useRef<Session | null>(saved && (!urlCode || saved.code === urlCode) ? saved : null);
+
+  const join = (s: Session, silent = false) => {
+    setBusy(true);
+    socket.emit('player:join', { ...s, deviceToken: deviceToken() }, (r) => {
+      setBusy(false);
+      if (r.ok) {
+        session.current = s;
+        localStorage.setItem('zr.session', JSON.stringify(s));
+        setMe({ playerId: r.data.playerId, role: r.data.role });
+        setError('');
+        if (!silent) vibrate(30);
+      } else {
+        if (silent) {
+          // Old session no longer valid (room gone): back to the join form.
+          session.current = null;
+          localStorage.removeItem('zr.session');
+          setMe(null);
+          setRoom(null);
+        } else setError(r.error);
+        vibrate([20, 40, 20]);
+      }
+    });
+  };
+
+  useEffect(() => {
+    const onConnect = () => {
+      setConnected(true);
+      // Re-attach to our seat after a refresh, network drop or screen lock.
+      if (session.current) join(session.current, true);
+    };
+    const onDisconnect = () => setConnected(false);
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    socket.on('room:state', setRoom);
+    socket.on('you:kicked', () => {
+      session.current = null;
+      localStorage.removeItem('zr.session');
+      setMe(null);
+      setRoom(null);
+      setError('The host removed you from the room');
+    });
+    socket.on('room:closed', (reason) => {
+      session.current = null;
+      localStorage.removeItem('zr.session');
+      setMe(null);
+      setRoom(null);
+      setError(reason);
+    });
+    if (socket.connected) onConnect();
+    return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+      socket.off('room:state', setRoom);
+      socket.off('you:kicked');
+      socket.off('room:closed');
+    };
+  }, []);
+
+  if (!me || !room) {
+    return (
+      <main className="screen">
+        <h1 className="logo">{GAME_NAME}</h1>
+        <form
+          className="card"
+          onSubmit={(e) => {
+            e.preventDefault();
+            join({ code: code.toUpperCase(), name, avatar });
+          }}
+        >
+          <label>
+            Room code
+            <input
+              className="code-input"
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4))}
+              placeholder="ABCD"
+              autoCapitalize="characters"
+              autoComplete="off"
+              inputMode="text"
+              required
+            />
+          </label>
+          <label>
+            Your name
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} placeholder="Name" autoComplete="nickname" required />
+          </label>
+          <div className="avatar-pick">
+            {PRESETS.map((p) => (
+              <button type="button" key={p} className={`avatar-opt ${avatar.preset === p ? 'on' : ''}`} onClick={() => setAvatar({ ...avatar, preset: p })}>
+                <AvatarIcon avatar={{ ...avatar, preset: p }} size={44} />
+              </button>
+            ))}
+          </div>
+          <div className="color-pick">
+            {COLORS.map((c) => (
+              <button type="button" key={c} aria-label={`colour ${c}`} className={`swatch ${avatar.color === c ? 'on' : ''}`} style={{ background: c }} onClick={() => setAvatar({ ...avatar, color: c })} />
+            ))}
+          </div>
+          {error && <p className="error">{error}</p>}
+          <button className="big" disabled={busy || !connected || code.length !== 4 || name.trim().length < 2}>
+            {connected ? (busy ? 'Joining…' : 'Join') : 'Connecting…'}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
+  const self = room.players.find((p) => p.id === me.playerId);
+  const enough = room.players.length >= MIN_PLAYERS;
+  return (
+    <main className="screen">
+      {!connected && <div className="banner">Reconnecting…</div>}
+      <header className="topbar">
+        <span>{room.code}</span>
+        <span>{self?.name ?? (me.role === 'audience' ? 'Audience' : '')}</span>
+      </header>
+      {room.phase === 'lobby' ? (
+        <section className="card center">
+          {self && <AvatarIcon avatar={self.avatar} size={96} />}
+          {me.role === 'audience' ? (
+            <p className="status">You're in the audience. You'll vote once the game starts.</p>
+          ) : self?.isVip ? (
+            <>
+              <p className="vip">VIP</p>
+              <p className="status">
+                {room.players.length} player{room.players.length === 1 ? '' : 's'} in.{' '}
+                {enough ? 'Start when everyone is here.' : `Need at least ${MIN_PLAYERS}.`}
+              </p>
+              <button className="big" disabled={!enough} onClick={() => { vibrate(40); socket.emit('player:startGame'); }}>
+                Everybody's in
+              </button>
+            </>
+          ) : (
+            <p className="status">You're in! Waiting for the VIP to start…</p>
+          )}
+        </section>
+      ) : (
+        <section className="card center">
+          <p className="status">The game has started. Look at the stream!</p>
+          <p className="hint">(Rounds arrive in the next build.)</p>
+        </section>
+      )}
+    </main>
+  );
+}
+
+export function AvatarIcon({ avatar, size }: { avatar: Avatar; size: number }) {
+  const shape: Record<string, JSX.Element> = {
+    blob: <path d="M50 8c22 0 40 14 40 40s-16 44-40 44S10 74 10 48 28 8 50 8z" />,
+    spike: <path d="M50 5l12 25 28-6-14 24 20 20-28 2-8 26-10-24-10 24-8-26-28-2 20-20-14-24 28 6z" />,
+    square: <rect x="12" y="12" width="76" height="76" rx="18" />,
+    star: <path d="M50 6l13 28 31 4-23 21 6 31-27-15-27 15 6-31L6 38l31-4z" />,
+  };
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" fill={avatar.color} aria-hidden>
+      {shape[avatar.preset] ?? shape.blob}
+      <circle cx="38" cy="45" r="6" fill="#1b1430" />
+      <circle cx="62" cy="45" r="6" fill="#1b1430" />
+      <path d="M38 64q12 10 24 0" stroke="#1b1430" strokeWidth="5" fill="none" strokeLinecap="round" />
+    </svg>
+  );
+}

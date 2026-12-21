@@ -1,0 +1,89 @@
+import { useState } from 'react';
+import { DEFAULT_MAX_PLAYERS, GAME_NAME, MAX_PLAYERS_LIMIT, MIN_PLAYERS, type RoomSettings } from '@zinger/shared';
+
+const SAVED = 'zr.settings';
+
+export function Settings({ disabled, error, onCreate }: { disabled: boolean; error: string; onCreate: (s: Partial<RoomSettings>) => void }) {
+  const [s, setS] = useState<RoomSettings>(() => ({
+    maxPlayers: DEFAULT_MAX_PLAYERS,
+    audience: true,
+    rating: 'adult',
+    mainRounds: 3,
+    answerSeconds: 90,
+    voteSeconds: 20,
+    events: true,
+    ...JSON.parse(localStorage.getItem(SAVED) ?? '{}'),
+  }));
+  const set = <K extends keyof RoomSettings>(k: K, v: RoomSettings[K]) => setS((o) => ({ ...o, [k]: v }));
+
+  return (
+    <div className="settings">
+      <h1 className="title">{GAME_NAME}</h1>
+      <div className="panel">
+        <Row label="Max players">
+          <Stepper value={s.maxPlayers} min={MIN_PLAYERS} max={MAX_PLAYERS_LIMIT} onChange={(v) => set('maxPlayers', v)} />
+        </Row>
+        <Row label="Main rounds">
+          <div className="seg">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button key={n} className={s.mainRounds === n ? 'on' : ''} onClick={() => set('mainRounds', n)}>{n}</button>
+            ))}
+            <button className={s.mainRounds === 'unlimited' ? 'on' : ''} onClick={() => set('mainRounds', 'unlimited')}>∞</button>
+          </div>
+        </Row>
+        <Row label="Content">
+          <div className="seg">
+            <button className={s.rating === 'adult' ? 'on' : ''} onClick={() => set('rating', 'adult')}>Adult</button>
+            <button className={s.rating === 'family' ? 'on' : ''} onClick={() => set('rating', 'family')}>Family-friendly</button>
+          </div>
+        </Row>
+        <Row label="Answer time">
+          <Stepper value={s.answerSeconds} min={30} max={180} step={15} suffix="s" onChange={(v) => set('answerSeconds', v)} />
+        </Row>
+        <Row label="Vote time">
+          <Stepper value={s.voteSeconds} min={10} max={45} step={5} suffix="s" onChange={(v) => set('voteSeconds', v)} />
+        </Row>
+        <Row label="Audience">
+          <Toggle on={s.audience} onChange={(v) => set('audience', v)} />
+        </Row>
+        <Row label="Random events">
+          <Toggle on={s.events} onChange={(v) => set('events', v)} />
+        </Row>
+      </div>
+      {error && <p className="err">{error}</p>}
+      <button
+        className="primary"
+        disabled={disabled}
+        onClick={() => {
+          localStorage.setItem(SAVED, JSON.stringify(s));
+          onCreate(s);
+        }}
+      >
+        Open the room
+      </button>
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="row">
+      <span>{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function Stepper({ value, min, max, step = 1, suffix = '', onChange }: { value: number; min: number; max: number; step?: number; suffix?: string; onChange: (v: number) => void }) {
+  return (
+    <div className="stepper">
+      <button onClick={() => onChange(Math.max(min, value - step))}>−</button>
+      <span>{value}{suffix}</span>
+      <button onClick={() => onChange(Math.min(max, value + step))}>+</button>
+    </div>
+  );
+}
+
+function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  return <button className={`toggle ${on ? 'on' : ''}`} onClick={() => onChange(!on)}>{on ? 'On' : 'Off'}</button>;
+}

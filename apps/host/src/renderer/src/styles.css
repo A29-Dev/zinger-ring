@@ -1,0 +1,44 @@
+/* Placeholder look until Phase 8. Everything is laid out at 1920×1080; nothing important under 28px. */
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; overflow: hidden; background: #0e0a1c; }
+body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #fff; user-select: none; }
+button { font: inherit; cursor: pointer; }
+.stage-outer { position: fixed; inset: 0; }
+.stage { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; background: radial-gradient(circle at 30% 20%, #3a2a6e, #1b1430 70%); transform-origin: center; overflow: hidden; }
+.conn { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); background: #ff5d73; padding: 10px 28px; border-radius: 999px; font-size: 28px; font-weight: 700; z-index: 5; }
+.title { font-size: 120px; font-weight: 900; color: #ffe156; margin: 0; letter-spacing: -4px; text-shadow: 0 8px 0 #7b6cff; }
+.title.small { font-size: 84px; }
+
+.settings { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 36px; }
+.panel { background: #2a2147; border-radius: 32px; padding: 32px 48px; width: 1100px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; justify-content: space-between; align-items: center; font-size: 36px; font-weight: 700; }
+.seg { display: flex; gap: 8px; }
+.seg button, .stepper button, .toggle { background: #140f25; color: #fff; border: 3px solid #4a3d75; border-radius: 16px; font-size: 30px; padding: 10px 24px; font-weight: 700; }
+.seg button.on, .toggle.on { background: #ffe156; color: #1b1430; border-color: #ffe156; }
+.stepper { display: flex; align-items: center; gap: 16px; font-size: 36px; }
+.stepper span { min-width: 100px; text-align: center; }
+.primary { background: #ffe156; color: #1b1430; border: none; border-radius: 24px; font-size: 44px; font-weight: 900; padding: 22px 64px; box-shadow: 0 8px 0 #b39b1d; }
+.primary:disabled { opacity: 0.45; cursor: default; }
+.ghost { background: transparent; color: #fff; border: 3px solid #4a3d75; border-radius: 24px; font-size: 32px; padding: 18px 40px; font-weight: 700; }
+.err { color: #ff8095; font-size: 32px; font-weight: 700; margin: 0; }
+
+.lobby { display: grid; grid-template-columns: 680px 1fr; height: 100%; padding: 60px; gap: 60px; }
+.lobby-left { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.join-at { font-size: 36px; margin: 0; }
+.join-at b { color: #4cc9f0; }
+.code { display: flex; gap: 14px; }
+.code span { background: #fff; color: #1b1430; font-size: 130px; font-weight: 900; width: 130px; height: 160px; display: grid; place-items: center; border-radius: 24px; box-shadow: 0 10px 0 #7b6cff; }
+.qr { width: 420px; height: 420px; border-radius: 24px; background: #fff; padding: 8px; }
+.meta { font-size: 30px; opacity: 0.85; margin: 0; }
+.lobby-right { display: flex; flex-direction: column; gap: 40px; }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 330px; gap: 24px; flex: 1; align-content: start; }
+.slot { position: relative; background: #2a2147; border-radius: 28px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+.slot.empty { border: 4px dashed #4a3d75; background: transparent; font-size: 30px; opacity: 0.5; }
+.slot.away { opacity: 0.55; }
+.pname { font-size: 40px; font-weight: 800; }
+.badge { position: absolute; top: 14px; left: 14px; background: #ffe156; color: #1b1430; font-weight: 900; font-size: 28px; padding: 2px 14px; border-radius: 999px; }
+.badge.away { left: auto; right: 60px; background: #ff5d73; color: #fff; }
+.kick { position: absolute; top: 12px; right: 12px; background: transparent; border: none; color: #fff; font-size: 30px; opacity: 0; transition: opacity 0.15s; }
+.slot:hover .kick { opacity: 0.7; }
+.lobby-actions { display: flex; gap: 24px; justify-content: center; align-items: center; }
+.started { font-size: 44px; font-weight: 800; color: #5be37d; }
