@@ -39,6 +39,8 @@ function createWindow() {
       preload: join(__dirname, '../preload/index.mjs'),
       contextIsolation: true,
       sandbox: false,
+      // The MC and music must start without anyone clicking first.
+      autoplayPolicy: 'no-user-gesture-required',
     },
   });
   win.webContents.setWindowOpenHandler(({ url }) => {

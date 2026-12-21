@@ -1,4 +1,4 @@
-import { ANSWER_MAX, type AnswerResult, type GamePhase, type GameView, type RoomSettings, type YouView } from '@zinger/shared';
+import { ANSWER_MAX, HOT_SEAT_MAX, type AnswerResult, type GamePhase, type GameView, type HotSeatKind, type HotSeatView, type RoomSettings, type YouView } from '@zinger/shared';
 import { pairKey, pairPlayers, shuffle, type Rng } from './assign';
 import { roundMultiplier, scoreMatchup } from './scoring';
 
@@ -62,6 +62,8 @@ export interface GameDeps {
   safetyAnswer: () => string;
   rng?: Rng;
   now?: () => number;
+  /** Someone in the hot seat answered (or ran out of time: text null). */
+  onHotSeatAnswer?: (playerId: string, text: string | null) => void;
 }
 
 export const TIMINGS = {
@@ -103,6 +105,13 @@ export class Game {
   private rng: Rng;
   private now: () => number;
   private stopped = false;
+  /** Duration the current phase was entered with, used when a hold ends. */
+  private pendingMs: number | null = null;
+  private holdToken = 0;
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  private held = false;
+  private hotSeat: HotSeatView | null = null;
+  private hotSeatTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private settings: RoomSettings,
@@ -122,6 +131,107 @@ export class Game {
   stop() {
     this.stopped = true;
     this.clearTimer();
+    this.clearHold();
+    if (this.hotSeatTimer) clearTimeout(this.hotSeatTimer);
+  }
+
+  // ---------- the MC's floor ----------
+
+  /**
+   * Pause the current phase's timer while the MC talks. Returns a token for release();
+   * the hold ends by itself after capMs so a stuck host can never freeze the game.
+   */
+  hold(capMs: number): number {
+    if (this.stopped) return -1;
+    this.clearTimer();
+    this.clearHold();
+    this.held = true;
+    this.deadline = null;
+    const token = ++this.holdToken;
+    this.holdTimer = setTimeout(() => this.release(token), capMs);
+    this.deps.onChange();
+    return token;
+  }
+
+  /** End a hold. The phase then runs for tailMs, or its full time if not given. Stale tokens do nothing. */
+  release(token: number, tailMs?: number) {
+    if (!this.held || token !== this.holdToken || this.stopped) return;
+    this.clearHold();
+    const ms = this.allVoted() ? 1200 : (tailMs ?? this.pendingMs);
+    if (ms !== null) {
+      this.deadline = this.now() + ms;
+      this.timer = setTimeout(() => this.advance(), ms);
+    }
+    this.deps.onChange();
+  }
+
+  isHeld(token?: number) {
+    return this.held && (token === undefined || token === this.holdToken);
+  }
+
+  private clearHold() {
+    if (this.holdTimer) clearTimeout(this.holdTimer);
+    this.holdTimer = null;
+    this.held = false;
+  }
+
+  /** Put a player on the spot; they get ms to answer on their phone. */
+  askHotSeat(playerId: string, kind: HotSeatKind, question: string, ms: number) {
+    if (this.hotSeatTimer) clearTimeout(this.hotSeatTimer);
+    this.hotSeat = { playerId, kind, question, deadline: this.now() + ms, answered: false, answer: null };
+    this.hotSeatTimer = setTimeout(() => this.finishHotSeat(playerId, null), ms + TIMINGS.graceMs);
+    this.deps.onChange();
+  }
+
+  answerHotSeat(playerId: string, raw: string): { ok: true } | { ok: false; error: string } {
+    const hs = this.hotSeat;
+    if (!hs || hs.playerId !== playerId || hs.answered) return { ok: false, error: 'Too late!' };
+    const text = raw.replace(/\s+/g, ' ').trim().slice(0, HOT_SEAT_MAX);
+    if (!text) return { ok: false, error: 'Say something!' };
+    this.finishHotSeat(playerId, text);
+    return { ok: true };
+  }
+
+  private finishHotSeat(playerId: string, text: string | null) {
+    const hs = this.hotSeat;
+    if (!hs || hs.playerId !== playerId || hs.answered) return;
+    if (this.hotSeatTimer) clearTimeout(this.hotSeatTimer);
+    this.hotSeatTimer = null;
+    hs.answered = true;
+    hs.answer = text;
+    this.deps.onChange();
+    this.deps.onHotSeatAnswer?.(playerId, text);
+  }
+
+  clearHotSeat() {
+    if (this.hotSeatTimer) clearTimeout(this.hotSeatTimer);
+    this.hotSeatTimer = null;
+    if (this.hotSeat) {
+      this.hotSeat = null;
+      this.deps.onChange();
+    }
+  }
+
+  /** What the MC needs to riff on the current matchup (authors included). */
+  matchupDetail(index = this.matchIdx) {
+    const m = this.matchups[index];
+    if (!m) return null;
+    return {
+      id: m.id,
+      index,
+      count: this.matchups.length,
+      prompt: m.prompt,
+      answers: m.order.map((p) => ({ playerId: p, ...(m.answers.get(p) ?? { text: '', isSafety: false }) })),
+      results: m.results ?? null,
+    };
+  }
+
+  get matchupCount() {
+    return this.matchups.length;
+  }
+
+  get currentIndex() {
+    return this.matchIdx;
   }
 
   /** Host "skip": end the current phase now. */
@@ -168,6 +278,11 @@ export class Game {
 
   private enter(phase: GamePhase, ms: number | null) {
     this.clearTimer();
+    this.clearHold();
+    if (this.hotSeatTimer) clearTimeout(this.hotSeatTimer);
+    this.hotSeatTimer = null;
+    this.hotSeat = null;
+    this.pendingMs = ms;
     this.phase = phase;
     this.deadline = ms === null ? null : this.now() + ms;
     if (ms !== null && !this.stopped) this.timer = setTimeout(() => this.advance(), ms);
@@ -269,9 +384,16 @@ export class Game {
     const target = m.order[idx];
     if (seat.role === 'audience') m.audienceVotes.set(seatId, target);
     else m.votes.set(seatId, target);
-    const voters = this.eligibleVoters(m);
-    if (voters.length > 0 && voters.every((v) => m.votes.has(v.id))) this.advance();
+    // While the MC is reading, keep collecting votes; voting closes once they finish.
+    if (this.allVoted() && !this.held) this.advance();
     else this.deps.onChange();
+  }
+
+  private allVoted() {
+    const m = this.current();
+    if (!m || this.phase !== 'voting') return false;
+    const voters = this.eligibleVoters(m);
+    return voters.length > 0 && voters.every((v) => m.votes.has(v.id));
   }
 
   private tally() {
@@ -377,6 +499,8 @@ export class Game {
         : null,
       scores: Object.fromEntries(this.scores),
       roundGains: Object.fromEntries(this.roundGains),
+      held: this.held,
+      hotSeat: this.hotSeat ? { ...this.hotSeat } : null,
     };
   }
 
@@ -398,6 +522,10 @@ export class Game {
       canVote: this.canVote(seat.id),
       votedFor,
       inMatchup: !!(voting && m.players.includes(seat.id)),
+      hotSeat:
+        this.hotSeat && this.hotSeat.playerId === seat.id && !this.hotSeat.answered
+          ? { kind: this.hotSeat.kind, question: this.hotSeat.question, deadline: this.hotSeat.deadline }
+          : null,
     };
   }
 }

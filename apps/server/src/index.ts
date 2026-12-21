@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { attachIo } from './io';
+import { Voicebox } from './show/tts';
+import { Writer } from './show/writer';
 import { makeStore } from './store';
 
 const port = Number(process.env.PORT ?? 3001);
@@ -19,7 +21,11 @@ const publicUrl =
 const app = express();
 const http = createServer(app);
 const store = makeStore();
-const { rooms, resume } = attachIo(http, { hostToken, publicUrl, store });
+// The live MC needs ElevenLabs to speak; without Claude it falls back to stock lines.
+const show = process.env.ELEVENLABS_API_KEY
+  ? { voice: new Voicebox(process.env.ELEVENLABS_API_KEY, { cacheDir: process.env.TTS_CACHE_DIR }), writer: new Writer(process.env.ANTHROPIC_API_KEY) }
+  : null;
+const { rooms, resume } = attachIo(http, { hostToken, publicUrl, store, show });
 
 const hostAuth: express.RequestHandler = (req, res, next) => {
   const given = req.header('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
@@ -46,7 +52,17 @@ app.get('/api/history/:id', hostAuth, async (req, res) => {
 });
 
 app.get('/healthz', (_req, res) => {
-  res.json({ ok: true, rooms: rooms.size, store: store.kind });
+  res.json({ ok: true, rooms: rooms.size, store: store.kind, mc: show ? (show.writer.enabled ? 'live' : 'stock-lines') : 'off' });
+});
+
+// The MC's generated audio (ids are hashes of the request; unguessable enough and harmless).
+app.get('/tts/:id.mp3', (req, res) => {
+  const buf = show?.voice.get(String(req.params.id));
+  if (!buf) return void res.status(404).end();
+  res.setHeader('Content-Type', 'audio/mpeg');
+  res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.end(buf);
 });
 
 // Serve the phone client build (apps/phone/dist) on the same domain.

@@ -102,9 +102,10 @@ export function App() {
   if (!me || !room) {
     return (
       <main className="screen">
-        <h1 className="logo">{GAME_NAME}</h1>
+        <h1 className="logo">ZINGER <span>RING</span></h1>
         <form
           className="card"
+          data-title="join.exe"
           onSubmit={(e) => {
             e.preventDefault();
             join({ code: code.toUpperCase(), name, avatar });
@@ -158,7 +159,7 @@ export function App() {
         <span>{self?.name ?? (me.role === 'audience' ? 'Audience' : '')}</span>
       </header>
       {room.phase === 'lobby' ? (
-        <section className="card center">
+        <section className="card center" data-title="lobby.exe">
           {self && <AvatarIcon avatar={self.avatar} size={96} />}
           {me.role === 'audience' ? (
             <p className="status">You're in the audience. You'll vote once the game starts.</p>
@@ -180,7 +181,7 @@ export function App() {
       ) : room.game ? (
         <GameScreen room={room} you={you?.playerId === me.playerId ? you : null} offset={offset} />
       ) : (
-        <section className="card center">
+        <section className="card center" data-title="zinger_ring.exe">
           <p className="status">Look at the stream!</p>
         </section>
       )}
@@ -198,8 +199,8 @@ export function AvatarIcon({ avatar, size }: { avatar: Avatar; size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" fill={avatar.color} aria-hidden>
       {shape[avatar.preset] ?? shape.blob}
-      <circle cx="38" cy="45" r="6" fill="#1b1430" />
-      <circle cx="62" cy="45" r="6" fill="#1b1430" />
+      <circle cx="38" cy="45" r="6" fill="#2a1f4f" />
+      <circle cx="62" cy="45" r="6" fill="#2a1f4f" />
       <path d="M38 64q12 10 24 0" stroke="#1b1430" strokeWidth="5" fill="none" strokeLinecap="round" />
     </svg>
   );

@@ -16,6 +16,8 @@ export class BotDriver {
   update(game: Game, bots: Seat[], answerSeconds: number) {
     const view = game.view();
     for (const bot of bots) {
+      const hs = game.youView(bot).hotSeat;
+      if (hs) this.once(`hs:${hs.deadline}:${bot.id}`, 2500 + this.rng() * 3000, () => game.answerHotSeat(bot.id, this.answer()));
       if (view.phase === 'writing') {
         for (const p of game.youView(bot).prompts) {
           if (p.answered) continue;

@@ -1,10 +1,19 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import type { Avatar, Role, RoomSettings, RoomState } from '@zinger/shared';
+import type { Avatar, Cue, Role, RoomSettings, RoomState } from '@zinger/shared';
 import { BOT_ANSWERS, BOT_NAMES, SAFETY_ANSWERS } from './content/answers';
 import { PromptDeck } from './content/prompts';
 import { BotDriver } from './game/bots';
 import { Game, type GameRecord, type Seat } from './game/game';
+import { Director } from './show/director';
+import type { Voicebox } from './show/tts';
+import type { Writer } from './show/writer';
 import { WriteQueue, type PlayerRow, type RoomSnapshot, type Store } from './store';
+
+/** The live MC's services, shared by every room. */
+export interface ShowServices {
+  voice: Voicebox;
+  writer: Writer;
+}
 
 export const hashDevice = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -38,6 +47,11 @@ export class Room {
   private deck: PromptDeck | null = null;
   private bots = new BotDriver(() => pick(BOT_ANSWERS));
   private queue: WriteQueue;
+  director: Director | null = null;
+  /** Set by the socket layer: sends a cue to this room's host. */
+  onCue: (cue: Cue) => void = () => {};
+  onFlush: () => void = () => {};
+  show: ShowServices | null = null;
 
   constructor(
     readonly code: string,
@@ -52,6 +66,7 @@ export class Room {
 
   /** Save the current state and wait for every queued write (shutdown). */
   async saveNow() {
+    this.director?.stop();
     this.game?.stop();
     this.bots.stop();
     this.saveSnapshot();
@@ -137,7 +152,11 @@ export class Room {
     return {
       seats: () => this.seats(),
       onChange: () => this.changed(),
-      onPhase: () => this.saveSnapshot(),
+      onPhase: () => {
+        this.saveSnapshot();
+        this.director?.onPhase();
+      },
+      onHotSeatAnswer: (id: string, text: string | null) => this.director?.onHotSeatAnswer(id, text),
       record: (r: GameRecord) => this.onRecord(r),
       prompts: this.deck!,
       safetyAnswer: () => pick(SAFETY_ANSWERS),
@@ -145,8 +164,16 @@ export class Room {
   }
 
   /** Rebuild a room and its running game from a saved snapshot. */
-  static restore(gameId: string, snap: RoomSnapshot, onChange: (room: Room) => void, store: Store | null): Room {
+  static restore(
+    gameId: string,
+    snap: RoomSnapshot,
+    onChange: (room: Room) => void,
+    store: Store | null,
+    show: ShowServices | null = null,
+  ): Room {
     const room = new Room(snap.code, snap.settings, snap.joinUrl, onChange, store);
+    room.show = show;
+    room.makeDirector();
     room.phase = 'playing';
     room.gameId = gameId;
     for (const p of snap.players) room.players.set(p.id, { ...p, socketId: null });
@@ -198,9 +225,29 @@ export class Room {
     this.write('create', (st, id) => st.createGame({ id, roomCode: this.code, settings: this.settings, seed }));
     this.write('players', (st, id) => st.upsertPlayers(id, players));
     this.deck = new PromptDeck(this.settings.rating);
+    this.makeDirector();
     this.game = new Game(this.settings, this.gameDeps());
     this.game.start();
     return true;
+  }
+
+  private makeDirector() {
+    this.director?.stop();
+    this.director =
+      this.show && this.settings.narrator
+        ? new Director(
+            {
+              game: () => this.game,
+              settings: () => this.settings,
+              seats: () => this.seats(),
+              emit: (cue) => this.onCue(cue),
+              flush: () => this.onFlush(),
+              hostOnline: () => this.hostSocketId !== null,
+            },
+            this.show.voice,
+            this.show.writer,
+          )
+        : null;
   }
 
   /** Let bots react, then tell the room. */
@@ -217,6 +264,7 @@ export class Room {
 
   close(reason: 'abandoned' | null = null) {
     if (reason && this.game && this.game.phase !== 'gameOver') this.write('abandon', (st, id) => st.setStatus(id, 'abandoned'));
+    this.director?.stop();
     this.game?.stop();
     this.bots.stop();
   }

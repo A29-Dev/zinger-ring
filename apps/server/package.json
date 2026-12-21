@@ -4,13 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "dev": "sh -c 'set -a; [ -f ../../.env ] && . ../../.env; set +a; exec tsx watch src/index.ts'",
     "build": "tsup",
     "start": "node dist/index.js",
     "typecheck": "tsc -p .",
     "test": "vitest run"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
     "@supabase/supabase-js": "^2.120.1",
     "express": "^4.21.2",
     "socket.io": "^4.8.1",

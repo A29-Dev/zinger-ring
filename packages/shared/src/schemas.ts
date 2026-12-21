@@ -16,6 +16,8 @@ export const RoomSettings = z.object({
   answerSeconds: z.number().int().min(20).max(300).default(90),
   voteSeconds: z.number().int().min(5).max(60).default(20),
   events: z.boolean().default(true),
+  /** The live AI MC (Claude writes, ElevenLabs speaks). Off = silent classic mode. */
+  narrator: z.boolean().default(true),
 });
 export type RoomSettings = z.infer<typeof RoomSettings>;
 
@@ -97,6 +99,10 @@ export const GameView = z.object({
   scores: z.record(z.number().int()),
   /** Points gained this round, for the scores screen. */
   roundGains: z.record(z.number().int()),
+  /** The MC has the floor: the phase timer waits until they finish. */
+  held: z.boolean(),
+  /** The MC put someone on the spot. */
+  hotSeat: z.lazy(() => HotSeatView).nullable(),
 });
 export type GameView = z.infer<typeof GameView>;
 
@@ -108,8 +114,53 @@ export const YouView = z.object({
   canVote: z.boolean(),
   votedFor: z.string().nullable(),
   inMatchup: z.boolean(),
+  /** Set when the MC is asking this device a question it has not answered yet. */
+  hotSeat: z.object({ kind: z.lazy(() => HotSeatKind), question: z.string(), deadline: z.number() }).nullable(),
 });
 export type YouView = z.infer<typeof YouView>;
+
+export const HotSeatKind = z.enum(['word', 'opinion']);
+export type HotSeatKind = z.infer<typeof HotSeatKind>;
+export const HOT_SEAT_MAX = 60;
+
+export const HotSeatView = z.object({
+  playerId: z.string(),
+  kind: HotSeatKind,
+  question: z.string(),
+  deadline: z.number(),
+  /** Filled once they answer (or time runs out: null answer, answered true). */
+  answered: z.boolean(),
+  answer: z.string().nullable(),
+});
+export type HotSeatView = z.infer<typeof HotSeatView>;
+
+// ---------- the show (MC audio) ----------
+
+export const CueItem = z.discriminatedUnion('type', [
+  /** A spoken line. `speaker` is the MC's name or an improv character's. */
+  z.object({ type: z.literal('voice'), url: z.string(), speaker: z.string(), text: z.string(), mc: z.boolean() }),
+  /** A multi-voice improv scene rendered as one file, with its script for captions. */
+  z.object({
+    type: z.literal('scene'),
+    url: z.string(),
+    title: z.string(),
+    cast: z.array(z.object({ name: z.string(), blurb: z.string() })),
+    lines: z.array(z.object({ speaker: z.string(), text: z.string() })),
+  }),
+  /** A sound effect generated for this moment. */
+  z.object({ type: z.literal('sfx'), url: z.string(), label: z.string() }),
+  /** One of the baked sounds that ship with the host app (file name without .mp3). */
+  z.object({ type: z.literal('baked'), name: z.string() }),
+]);
+export type CueItem = z.infer<typeof CueItem>;
+
+export const Cue = z.object({
+  id: z.string(),
+  kind: z.enum(['open', 'roundIntro', 'read', 'reaction', 'improv', 'hotSeat', 'hotSeatReact', 'scores', 'finale']),
+  /** Items play in order; the host reports back with host:cueDone when the last one ends. */
+  items: z.array(CueItem),
+});
+export type Cue = z.infer<typeof Cue>;
 
 export const Role = z.enum(['player', 'audience']);
 export type Role = z.infer<typeof Role>;
@@ -125,6 +176,8 @@ export const HostKick = z.object({ playerId: z.string() });
 export const HostAddBots = z.object({ count: z.number().int().min(1).max(10) });
 export const PlayerAnswer = z.object({ promptId: z.string().max(64), text: z.string().max(500) });
 export const PlayerVote = z.object({ answerId: z.string().max(64) });
+export const PlayerHotSeat = z.object({ text: z.string().max(500) });
+export const HostCueDone = z.object({ id: z.string().max(64) });
 
 export const PlayerJoin = z.object({
   code: RoomCode,
@@ -149,6 +202,8 @@ export interface ClientToServerEvents {
   'host:startGame': () => void;
   'host:skip': () => void;
   'host:addBots': (p: z.input<typeof HostAddBots>) => void;
+  'host:cueDone': (p: z.input<typeof HostCueDone>) => void;
+  'player:hotSeat': (p: z.input<typeof PlayerHotSeat>, ack: (r: Ack<null>) => void) => void;
   'player:answer': (p: z.input<typeof PlayerAnswer>, ack: (r: Ack<null>) => void) => void;
   'player:vote': (p: z.input<typeof PlayerVote>) => void;
   'player:join': (p: z.input<typeof PlayerJoin>, ack: (r: JoinAck) => void) => void;
@@ -160,4 +215,8 @@ export interface ServerToClientEvents {
   'you:state': (s: YouView) => void;
   'you:kicked': () => void;
   'room:closed': (reason: string) => void;
+  /** Host only: something for the MC to say or play. */
+  'show:cue': (c: Cue) => void;
+  /** Host only: the moment moved on; drop anything still queued or playing. */
+  'show:flush': () => void;
 }

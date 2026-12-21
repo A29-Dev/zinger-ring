@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ANSWER_MAX, type RoomState, type YouView } from '@zinger/shared';
+import { ANSWER_MAX, HOT_SEAT_MAX, type RoomState, type YouView } from '@zinger/shared';
 import { socket, vibrate } from './socket';
 import { Timer } from './Timer';
 
@@ -14,6 +14,10 @@ export function GameScreen({ room, you, offset }: { room: RoomState; you: YouVie
   useEffect(() => {
     if (needsMe) vibrate([30, 60, 30]);
   }, [needsMe, g.phase, g.matchup?.index]);
+  const hotSeat = you?.hotSeat ?? null;
+  useEffect(() => {
+    if (hotSeat) vibrate([80, 60, 80, 60, 80]);
+  }, [hotSeat?.question]);
 
   let body: JSX.Element;
   switch (g.phase) {
@@ -45,11 +49,55 @@ export function GameScreen({ room, you, offset }: { room: RoomState; you: YouVie
     }
   }
 
+  if (hotSeat) body = <HotSeat question={hotSeat.question} kind={hotSeat.kind} />;
+  const title = hotSeat ? 'HOT_SEAT.EXE' : g.phase === 'writing' ? 'answer.txt' : g.phase === 'voting' ? 'vote.exe' : 'zinger_ring.exe';
   return (
-    <section className="card game">
-      {(g.phase === 'writing' || g.phase === 'voting') && <Timer deadline={g.deadline} offset={offset} />}
+    <section className={`card game ${hotSeat ? 'hot' : ''}`} data-title={title}>
+      {hotSeat ? <Timer deadline={hotSeat.deadline} offset={offset} /> : (g.phase === 'writing' || g.phase === 'voting') && <Timer deadline={g.deadline} offset={offset} />}
       {body}
+      {g.held && !hotSeat && g.phase !== 'writing' && <p className="mc-talking">🎙️ The MC has the mic…</p>}
     </section>
+  );
+}
+
+function HotSeat({ question, kind }: { question: string; kind: 'word' | 'opinion' }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
+  const submit = () => {
+    if (!text.trim() || sent) return;
+    setSent(true);
+    socket.emit('player:hotSeat', { text }, (r) => {
+      if (r.ok) vibrate(25);
+      else {
+        setSent(false);
+        setError(r.error);
+      }
+    });
+  };
+  return (
+    <form
+      className="writing"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <p className="count hot-label">⚠ You're in the hot seat!</p>
+      <p className="prompt">{question}</p>
+      <input
+        value={text}
+        maxLength={kind === 'word' ? 24 : HOT_SEAT_MAX}
+        placeholder={kind === 'word' ? 'One word…' : 'Be honest…'}
+        autoFocus
+        enterKeyHint="send"
+        onChange={(e) => setText(kind === 'word' ? e.target.value.replace(/\s+/g, '') : e.target.value)}
+      />
+      {error && <p className="error">{error}</p>}
+      <button className="big" disabled={!text.trim() || sent}>
+        {sent ? 'Sent!' : 'Say it'}
+      </button>
+    </form>
   );
 }
 

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { GAME_NAME, MIN_PLAYERS, type PublicPlayer, type RoomState } from '@zinger/shared';
+import { MIN_PLAYERS, type PublicPlayer, type RoomState } from '@zinger/shared';
 import { AvatarIcon } from '../components/Avatar';
-import { idleBob, popIn } from '../motion';
+import { Win } from '../components/Win';
+import { idleBob, winPop } from '../motion';
 
 export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: RoomState; onKick: (id: string) => void; onStart: () => void; onNewRoom: () => void; onAddBot: () => void }) {
   const [qr, setQr] = useState('');
@@ -17,10 +18,14 @@ export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: Ro
   return (
     <div className="lobby">
       <div className="lobby-left">
-        <h1 className="title small">{GAME_NAME}</h1>
-        <p className="join-at">Join at <b>{host}</b></p>
+        <h1 className="logo small">
+          ZINGER <span>RING</span>
+        </h1>
+        <Win title="join.exe" color="pink" className="join-win">
+        <p className="join-at">Go to <b>{host}</b> and enter</p>
         <div className="code">{room.code.split('').map((c, i) => <span key={i}>{c}</span>)}</div>
         {qr && <img className="qr" src={qr} alt="QR code to join" />}
+        </Win>
         <p className="meta">
           {room.settings.rating === 'family' ? 'Family-friendly' : 'Adult content'} ·{' '}
           {room.settings.mainRounds === 'unlimited' ? 'Unlimited rounds' : `${room.settings.mainRounds} rounds`}
@@ -28,9 +33,11 @@ export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: Ro
         </p>
       </div>
       <div className="lobby-right">
+        <Win title={`C:\\PLAYERS — ${room.players.length} of ${room.settings.maxPlayers} connected`} color="blue" className="players-win">
         <div className="grid">
-          {slots.map((p, i) => (p ? <PlayerCard key={p.id} p={p} i={i} onKick={onKick} /> : <div key={`e${i}`} className="slot empty">Waiting…</div>))}
+          {slots.map((p, i) => (p ? <PlayerCard key={p.id} p={p} i={i} onKick={onKick} /> : <div key={`e${i}`} className="slot empty">waiting...</div>))}
         </div>
+        </Win>
         <div className="lobby-actions">
           {room.phase === 'lobby' ? (
             <>
@@ -54,16 +61,16 @@ function PlayerCard({ p, i, onKick }: { p: PublicPlayer; i: number; onKick: (id:
   const face = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ref.current || !face.current) return;
-    popIn(ref.current);
+    winPop(ref.current);
     const bob = idleBob(face.current, i * 150);
     return () => {
       bob.revert();
     };
   }, []);
   return (
-    <div ref={ref} className={`slot ${p.connected ? '' : 'away'}`}>
-      <div ref={face}><AvatarIcon avatar={p.avatar} size={150} /></div>
-      <div className="pname">{p.name}</div>
+    <div ref={ref} className={`slot filled ${p.connected ? '' : 'away'}`}>
+      <div ref={face}><AvatarIcon avatar={p.avatar} size={140} /></div>
+      <div className="icon-label">{p.name}</div>
       {p.isVip && <div className="badge">VIP</div>}
       {p.isBot && <div className="badge bot">BOT</div>}
       {!p.connected && <div className="badge away">away</div>}

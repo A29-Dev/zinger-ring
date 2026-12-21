@@ -5,8 +5,10 @@ import {
   HostAddBots,
   HostCreateRoom,
   HostKick,
+  HostCueDone,
   HostResume,
   PlayerAnswer,
+  PlayerHotSeat,
   PlayerJoin,
   PlayerVote,
   RoomSettings,
@@ -15,7 +17,7 @@ import {
   type ServerToClientEvents,
 } from '@zinger/shared';
 import { makeRoomCode } from './codes';
-import { Room } from './room';
+import { Room, type ShowServices } from './room';
 import type { Store } from './store';
 
 interface SocketData {
@@ -34,6 +36,8 @@ export interface IoOptions {
   store?: Store | null;
   /** Games saved within this window are picked back up at startup. */
   resumeWindowMs?: number;
+  /** The live MC; null runs silent games. */
+  show?: ShowServices | null;
 }
 
 function tokenOk(given: string, expected: string): boolean {
@@ -62,6 +66,18 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
     }
   };
 
+  /** Hook a room up to the socket layer (cues go to its host only). */
+  const wire = (room: Room) => {
+    room.show = opts.show ?? null;
+    room.onCue = (cue) => {
+      if (room.hostSocketId) io.to(room.hostSocketId).emit('show:cue', cue);
+    };
+    room.onFlush = () => {
+      if (room.hostSocketId) io.to(room.hostSocketId).emit('show:flush');
+    };
+    return room;
+  };
+
   const sweep = setInterval(() => {
     const idle = opts.idleMs ?? 60 * 60_000;
     for (const [code, room] of rooms) {
@@ -87,7 +103,7 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       if (!tokenOk(p.data.hostToken, opts.hostToken)) return ack({ ok: false, error: 'Wrong host token' });
       const code = makeRoomCode((c) => rooms.has(c));
       const settings = RoomSettings.parse(p.data.settings);
-      const room = new Room(code, settings, `${opts.publicUrl}/join/${code}`, broadcast, opts.store ?? null);
+      const room = wire(new Room(code, settings, `${opts.publicUrl}/join/${code}`, broadcast, opts.store ?? null));
       room.hostSocketId = socket.id;
       rooms.set(code, room);
       socket.data = { code, kind: 'host' };
@@ -150,6 +166,21 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       ack(r.ok ? { ok: true, data: null } : r);
     });
 
+    socket.on('host:cueDone', (raw) => {
+      const room = roomOf();
+      const p = HostCueDone.safeParse(raw);
+      if (room && socket.data.kind === 'host' && p.success) room.director?.cueDone(p.data.id);
+    });
+
+    socket.on('player:hotSeat', (raw, ack) => {
+      const room = roomOf();
+      const p = PlayerHotSeat.safeParse(raw);
+      const me = room?.findBySocket(socket.id);
+      if (!room?.game || !me || !p.success) return ack({ ok: false, error: 'Not now' });
+      const r = room.game.answerHotSeat(me.id, p.data.text);
+      ack(r.ok ? { ok: true, data: null } : r);
+    });
+
     socket.on('player:vote', (raw) => {
       const room = roomOf();
       const p = PlayerVote.safeParse(raw);
@@ -200,7 +231,7 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
           await store.setStatus(id, 'finished');
           continue;
         }
-        rooms.set(snapshot.code, Room.restore(id, snapshot, broadcast, store));
+        rooms.set(snapshot.code, wire(Room.restore(id, snapshot, broadcast, store, opts.show ?? null)));
         n++;
       } catch (e) {
         console.error(`Could not resume game ${id}:`, e);

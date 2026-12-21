@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { DEFAULT_MAX_PLAYERS, GAME_NAME, MAX_PLAYERS_LIMIT, MIN_PLAYERS, type RoomSettings } from '@zinger/shared';
+import { DEFAULT_MAX_PLAYERS, MAX_PLAYERS_LIMIT, MIN_PLAYERS, type RoomSettings } from '@zinger/shared';
+import { Win } from '../components/Win';
+import { audio } from '../audio';
 
 const SAVED = 'zr.settings';
 
@@ -12,14 +14,20 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
     answerSeconds: 90,
     voteSeconds: 20,
     events: true,
+    narrator: true,
     ...JSON.parse(localStorage.getItem(SAVED) ?? '{}'),
   }));
-  const set = <K extends keyof RoomSettings>(k: K, v: RoomSettings[K]) => setS((o) => ({ ...o, [k]: v }));
+  const set = <K extends keyof RoomSettings>(k: K, v: RoomSettings[K]) => {
+    audio.sfx('ui_click', 0.6);
+    setS((o) => ({ ...o, [k]: v }));
+  };
 
   return (
     <div className="settings">
-      <h1 className="title">{GAME_NAME}</h1>
-      <div className="panel">
+      <h1 className="logo">
+        ZINGER <span>RING</span>
+      </h1>
+      <Win title="Control Panel — zinger_ring.cfg" color="blue" className="panel">
         <Row label="Max players">
           <Stepper value={s.maxPlayers} min={MIN_PLAYERS} max={MAX_PLAYERS_LIMIT} onChange={(v) => set('maxPlayers', v)} />
         </Row>
@@ -49,8 +57,12 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
         <Row label="Random events">
           <Toggle on={s.events} onChange={(v) => set('events', v)} />
         </Row>
-      </div>
+        <Row label={<>Live MC<small>Claude writes the jokes, ElevenLabs does the voices</small></>}>
+          <Toggle on={s.narrator} onChange={(v) => set('narrator', v)} />
+        </Row>
+      </Win>
       {error && <p className="err">{error}</p>}
+      <div className="settings-actions">
       <button
         className="primary"
         disabled={disabled}
@@ -64,11 +76,12 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
       <button className="ghost" onClick={onHistory}>
         Game history
       </button>
+      </div>
     </div>
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="row">
       <span>{label}</span>

@@ -1,0 +1,52 @@
+{
+  "mcVoice": "IKne3meq5aSn9XLyUdCD",
+  "style": "Y2K desktop game show: bubbly synths, dial-up chirps, retro computer blips, crowd energy",
+  "music": {
+    "lobby":   { "ms": 60000, "prompt": "Loopable instrumental Y2K bubblegum synth-pop, 118 bpm, retro computer chimes, playful bassline, warm pads, late-night party game lobby, no vocals, seamless loop" },
+    "writing": { "ms": 60000, "prompt": "Loopable instrumental thinking music, quirky Y2K synth bossa, ticking hi-hats, plucky arpeggios, light suspense, game show, no vocals, seamless loop" },
+    "voting":  { "ms": 45000, "prompt": "Loopable instrumental tense but funny game show voting bed, bouncy retro synth bass, clock-like percussion, rising anticipation, Y2K arcade feel, no vocals" },
+    "scores":  { "ms": 30000, "prompt": "Instrumental triumphant groovy scoreboard music, funky slap bass, shiny Y2K synth brass, glittery chimes, game show leaderboard, no vocals" },
+    "finale":  { "ms": 40000, "prompt": "Instrumental big celebratory game show finale, euphoric Y2K eurodance synths, claps, confetti energy, winner crowned, no vocals" },
+    "theme":   { "ms": 10000, "prompt": "Short catchy instrumental game show theme jingle, Y2K bubblegum synths, dial-up modem flourish at the start, punchy ending hit, no vocals" },
+    "improv":  { "ms": 15000, "prompt": "Loopable instrumental smoky comedy club jazz bed, upright bass and brushed drums, cheeky, quiet, no vocals" }
+  },
+  "sfx": {
+    "ambience_crowd": { "s": 22, "loop": true,  "prompt": "small lively studio audience murmuring and chatting before a show, warm room tone, loopable" },
+    "ambience_crt":   { "s": 15, "loop": true,  "prompt": "old CRT computer monitor hum with faint electrical whine and hard drive clicks, loopable" },
+    "stinger_round":  { "s": 3,  "prompt": "punchy retro synth game show round start sting with a big drum hit and sparkle" },
+    "stinger_reveal": { "s": 2.5,"prompt": "dramatic quick game show reveal sting, whoosh into a bright synth stab" },
+    "stinger_sweep":  { "s": 3,  "prompt": "huge triumphant airhorn and crowd cheering explosion, jackpot win sting" },
+    "stinger_flop":   { "s": 2.5,"prompt": "comedic sad trombone wah wah wah with a little crowd groan" },
+    "stinger_tie":    { "s": 2,  "prompt": "cartoon boing followed by a confused record scratch" },
+    "stinger_safety": { "s": 2,  "prompt": "retro computer error beep followed by a small crowd laugh" },
+    "stinger_winner": { "s": 5,  "prompt": "massive winner fanfare with synth brass, confetti cannons and roaring crowd" },
+    "stinger_improv": { "s": 3,  "prompt": "comedy club rimshot drum sting with a jazzy upright bass slide" },
+    "stinger_hotseat":{ "s": 3,  "prompt": "spotlight slams on with a dramatic dun dun dun suspense sting" },
+    "ui_window_open": { "s": 0.6,"prompt": "cute retro computer window pop open sound, bubbly blip" },
+    "ui_window_close":{ "s": 0.5,"prompt": "short retro computer window close swoosh blip" },
+    "ui_error":       { "s": 0.8,"prompt": "classic retro desktop computer error ding chime" },
+    "ui_click":       { "s": 0.5,"prompt": "crisp plastic mouse click" },
+    "ui_typing":      { "s": 2,  "prompt": "fast typing on a chunky mechanical keyboard" },
+    "ui_submit":      { "s": 0.6,"prompt": "satisfying bubbly pop with a sparkle, message sent" },
+    "ui_vote":        { "s": 0.5,"prompt": "short bright arcade blip confirmation" },
+    "ui_tick":        { "s": 0.5,"prompt": "single soft clock tick" },
+    "ui_buzzer":      { "s": 1.2,"prompt": "game show time's up buzzer, retro and funny" },
+    "ui_join":        { "s": 1.2,"prompt": "short dial-up modem chirp turning into a happy chime, someone joined" },
+    "ui_coin":        { "s": 0.8,"prompt": "points counting up, fast arcade coin ticks ending in a ding" },
+    "ui_whoosh":      { "s": 0.8,"prompt": "fast airy whoosh transition" },
+    "crowd_laugh":    { "s": 3,  "prompt": "studio audience big laugh and applause" },
+    "crowd_ooh":      { "s": 2.5,"prompt": "studio audience saying ooooh in shock" },
+    "crowd_aww":      { "s": 2.5,"prompt": "studio audience saying awww in sympathy" }
+  },
+  "voice": {
+    "vo_open":     "[excited] Gooood evening, you beautiful disasters! Welcome to... [shouts] ZINGER RING! The only game show where being terrible is the whole point!",
+    "vo_lobby1":   "Phones out, you lot. Scan the code, type the letters, and pick a name your mum would be ashamed of.",
+    "vo_lobby2":   "[sighs] Still waiting. Somebody's always in the toilet. It's fine. I'm fine.",
+    "vo_lobby3":   "Come on, come on! The ring doesn't zing itself!",
+    "vo_start":    "[excited] Alright, that's the lot! Let's get weird.",
+    "vo_writing":  "Prompts are on your phones. Be funny. Be fast. Be the worst version of yourself.",
+    "vo_lastcall": "Ten seconds! Type something! Anything! [laughs] Even that!",
+    "vo_vote":     "Vote now on your phones! Pick the one that hurt the most.",
+    "vo_bye":      "[laughs] That's the show! Go home, drink some water, and think about what you've done."
+  }
+}
