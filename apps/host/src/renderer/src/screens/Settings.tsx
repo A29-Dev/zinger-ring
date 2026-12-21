@@ -3,7 +3,7 @@ import { DEFAULT_MAX_PLAYERS, GAME_NAME, MAX_PLAYERS_LIMIT, MIN_PLAYERS, type Ro
 
 const SAVED = 'zr.settings';
 
-export function Settings({ disabled, error, onCreate }: { disabled: boolean; error: string; onCreate: (s: Partial<RoomSettings>) => void }) {
+export function Settings({ disabled, error, onCreate, onHistory }: { disabled: boolean; error: string; onCreate: (s: Partial<RoomSettings>) => void; onHistory: () => void }) {
   const [s, setS] = useState<RoomSettings>(() => ({
     maxPlayers: DEFAULT_MAX_PLAYERS,
     audience: true,
@@ -60,6 +60,9 @@ export function Settings({ disabled, error, onCreate }: { disabled: boolean; err
         }}
       >
         Open the room
+      </button>
+      <button className="ghost" onClick={onHistory}>
+        Game history
       </button>
     </div>
   );

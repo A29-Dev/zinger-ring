@@ -91,3 +91,26 @@ button { font: inherit; cursor: pointer; }
 .winner { display: flex; align-items: center; gap: 40px; }
 .winner .big-title { font-size: 120px; }
 .center-col .center-col { height: auto; gap: 24px; }
+
+/* ---------- history ---------- */
+.history { position: absolute; inset: 0; padding: 50px 90px; display: flex; flex-direction: column; gap: 24px; }
+.history-head { display: flex; align-items: center; gap: 30px; }
+.history-head h2 { font-size: 56px; margin: 0; }
+.history-scroll { overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-bottom: 40px; user-select: text; }
+.muted { font-size: 36px; opacity: 0.7; }
+.h-row { display: grid; grid-template-columns: 420px 360px 1fr; align-items: center; gap: 24px; background: #2a2147; border: none; color: #fff; text-align: left; border-radius: 20px; padding: 22px 30px; font-size: 32px; }
+.h-row:hover { background: #352a5a; }
+.h-status { font-weight: 800; }
+.h-status.finished { color: #ffe156; }
+.h-status.active { color: #5be37d; }
+.h-status.abandoned { opacity: 0.6; }
+.h-players { opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.standings { display: flex; flex-wrap: wrap; gap: 14px; }
+.standing { display: flex; align-items: center; gap: 14px; background: #2a2147; border-radius: 18px; padding: 8px 22px; font-size: 32px; font-weight: 800; }
+.h-round h3 { font-size: 40px; margin: 20px 0 10px; color: #ffe156; }
+.h-matchup { background: #2a2147; border-radius: 20px; padding: 18px 28px; margin-bottom: 12px; }
+.h-prompt { font-size: 32px; font-weight: 800; margin-bottom: 8px; }
+.h-answer { display: grid; grid-template-columns: 1fr 220px 140px 120px; gap: 16px; font-size: 30px; padding: 4px 0; opacity: 0.8; }
+.h-answer.win { opacity: 1; font-weight: 700; }
+.h-answer.win .h-pts { color: #5be37d; }
+.h-who { font-weight: 800; }

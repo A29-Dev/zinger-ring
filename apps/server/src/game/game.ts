@@ -10,11 +10,54 @@ export interface Seat {
   online: boolean;
 }
 
+/** Things worth saving, emitted as they happen (persistence listens). */
+export type GameRecord =
+  | { kind: 'round'; round: number; matchups: { key: string; idx: number; prompt: string; players: [string, string] }[] }
+  | { kind: 'answers'; round: number; answers: { key: string; playerId: string; text: string; isSafety: boolean }[] }
+  | {
+      kind: 'result';
+      round: number;
+      key: string;
+      votes: { voterId: string; targetId: string; isAudience: boolean }[];
+      results: AnswerResult[];
+      totals: Record<string, number>;
+    }
+  | { kind: 'gameOver'; scores: Record<string, number> };
+
+interface MatchupSnapshot {
+  id: string;
+  prompt: string;
+  players: [string, string];
+  order: [string, string];
+  answers: [string, Answer][];
+  votes: [string, string][];
+  audienceVotes: [string, string][];
+  results?: AnswerResult[];
+}
+
+export interface GameSnapshot {
+  v: 1;
+  phase: GamePhase;
+  round: number;
+  scores: [string, number][];
+  roundGains: [string, number][];
+  matchups: MatchupSnapshot[];
+  matchIdx: number;
+  remainingMs: number | null;
+  pastPairs: string[];
+}
+
+/** After a restore, give people time to reconnect before a timed phase ends. */
+const RESUME_MIN_MS: Partial<Record<GamePhase, number>> = { writing: 25_000, voting: 12_000 };
+
 export interface GameDeps {
   /** Everyone in the room right now (players and audience). */
   seats: () => Seat[];
   /** Called after every state change so the room can broadcast. */
   onChange: () => void;
+  /** Called on every phase change (after onChange), e.g. to save a snapshot. */
+  onPhase?: () => void;
+  record?: (r: GameRecord) => void;
   prompts: { take: (n: number) => string[] };
   safetyAnswer: () => string;
   rng?: Rng;
@@ -115,6 +158,11 @@ export class Game {
       };
     });
     this.matchIdx = -1;
+    this.deps.record?.({
+      kind: 'round',
+      round: this.round,
+      matchups: this.matchups.map((m, idx) => ({ key: m.id, idx, prompt: m.prompt, players: m.players })),
+    });
     this.enter('roundIntro', TIMINGS.roundIntroMs);
   }
 
@@ -124,6 +172,7 @@ export class Game {
     this.deadline = ms === null ? null : this.now() + ms;
     if (ms !== null && !this.stopped) this.timer = setTimeout(() => this.advance(), ms);
     this.deps.onChange();
+    this.deps.onPhase?.();
   }
 
   private advance() {
@@ -140,7 +189,10 @@ export class Game {
       case 'reveal':
         return this.nextMatchup();
       case 'scores':
-        if (this.totalRounds !== 'unlimited' && this.round >= this.totalRounds) return this.enter('gameOver', null);
+        if (this.totalRounds !== 'unlimited' && this.round >= this.totalRounds) {
+          this.deps.record?.({ kind: 'gameOver', scores: Object.fromEntries(this.scores) });
+          return this.enter('gameOver', null);
+        }
         return this.startRound();
       case 'gameOver':
         return;
@@ -183,6 +235,11 @@ export class Game {
   private fillSafetyAnswers() {
     for (const m of this.matchups)
       for (const p of m.players) if (!m.answers.has(p)) m.answers.set(p, { text: this.deps.safetyAnswer(), isSafety: true });
+    this.deps.record?.({
+      kind: 'answers',
+      round: this.round,
+      answers: this.matchups.flatMap((m) => m.players.map((p) => ({ key: m.id, playerId: p, ...m.answers.get(p)! }))),
+    });
   }
 
   // ---------- voting ----------
@@ -234,6 +291,61 @@ export class Game {
       this.scores.set(r.playerId, (this.scores.get(r.playerId) ?? 0) + r.points);
       this.roundGains.set(r.playerId, (this.roundGains.get(r.playerId) ?? 0) + r.points);
     }
+    this.deps.record?.({
+      kind: 'result',
+      round: this.round,
+      key: m.id,
+      votes: [
+        ...[...m.votes].map(([voterId, targetId]) => ({ voterId, targetId, isAudience: false })),
+        ...[...m.audienceVotes].map(([voterId, targetId]) => ({ voterId, targetId, isAudience: true })),
+      ],
+      results: m.results,
+      totals: Object.fromEntries(this.scores),
+    });
+  }
+
+  // ---------- save / resume ----------
+
+  toSnapshot(): GameSnapshot {
+    return {
+      v: 1,
+      phase: this.phase,
+      round: this.round,
+      scores: [...this.scores],
+      roundGains: [...this.roundGains],
+      matchups: this.matchups.map((m) => ({
+        id: m.id,
+        prompt: m.prompt,
+        players: m.players,
+        order: m.order,
+        answers: [...m.answers],
+        votes: [...m.votes],
+        audienceVotes: [...m.audienceVotes],
+        results: m.results,
+      })),
+      matchIdx: this.matchIdx,
+      remainingMs: this.deadline === null ? null : Math.max(0, this.deadline - this.now()),
+      pastPairs: [...this.pastPairs],
+    };
+  }
+
+  /** Rebuild a game from a snapshot and restart its timer (with time to reconnect). */
+  static restore(settings: RoomSettings, deps: GameDeps, snap: GameSnapshot): Game {
+    const g = new Game(settings, deps);
+    g.round = snap.round;
+    snap.scores.forEach(([k, v]) => g.scores.set(k, v));
+    g.roundGains = new Map(snap.roundGains);
+    g.matchups = snap.matchups.map((m) => ({
+      ...m,
+      answers: new Map(m.answers),
+      votes: new Map(m.votes),
+      audienceVotes: new Map(m.audienceVotes),
+    }));
+    g.matchIdx = snap.matchIdx;
+    g.pastPairs = new Set(snap.pastPairs);
+    const ms = snap.remainingMs === null ? null : Math.max(snap.remainingMs, RESUME_MIN_MS[snap.phase] ?? 2000);
+    g.enter(snap.phase, ms);
+    return g;
   }
 
   // ---------- views ----------

@@ -1,9 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import type { Avatar, Role, RoomSettings, RoomState } from '@zinger/shared';
 import { BOT_ANSWERS, BOT_NAMES, SAFETY_ANSWERS } from './content/answers';
 import { PromptDeck } from './content/prompts';
 import { BotDriver } from './game/bots';
-import { Game, type Seat } from './game/game';
+import { Game, type GameRecord, type Seat } from './game/game';
+import { WriteQueue, type PlayerRow, type RoomSnapshot, type Store } from './store';
+
+export const hashDevice = (token: string) => createHash('sha256').update(token).digest('hex');
 
 const pick = <T>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)];
 const BOT_COLORS = ['#ff5d73', '#ffb347', '#5be37d', '#4cc9f0', '#7b6cff', '#f15bb5'];
@@ -11,7 +14,8 @@ const BOT_SHAPES = ['blob', 'spike', 'square', 'star'];
 
 export interface Player {
   id: string;
-  deviceToken: string;
+  /** sha256 of the phone's device token; the raw token is never kept. */
+  deviceHash: string;
   name: string;
   avatar: Avatar;
   role: Role;
@@ -30,7 +34,10 @@ export class Room {
   hostSocketId: string | null = null;
   lastActivity = Date.now();
   game: Game | null = null;
+  gameId: string | null = null;
+  private deck: PromptDeck | null = null;
   private bots = new BotDriver(() => pick(BOT_ANSWERS));
+  private queue: WriteQueue;
 
   constructor(
     readonly code: string,
@@ -38,7 +45,116 @@ export class Room {
     readonly joinUrl: string,
     /** Called whenever anything players can see has changed. */
     private onChange: (room: Room) => void = () => {},
-  ) {}
+    private store: Store | null = null,
+  ) {
+    this.queue = new WriteQueue(code);
+  }
+
+  /** Save the current state and wait for every queued write (shutdown). */
+  async saveNow() {
+    this.game?.stop();
+    this.bots.stop();
+    this.saveSnapshot();
+    await this.queue.flush();
+  }
+
+  /** Waits for queued database writes (tests, shutdown). */
+  flushWrites() {
+    return this.queue.flush();
+  }
+
+  private playerRows(): PlayerRow[] {
+    return [...this.players.values()].map((p) => ({
+      id: p.id,
+      name: p.name,
+      avatar: p.avatar,
+      role: p.role,
+      isBot: p.isBot,
+      deviceHash: p.deviceHash,
+      joinedAt: p.joinedAt,
+    }));
+  }
+
+  snapshot(): RoomSnapshot | null {
+    if (!this.game) return null;
+    return {
+      v: 1,
+      code: this.code,
+      joinUrl: this.joinUrl,
+      settings: this.settings,
+      players: this.playerRows(),
+      usedPrompts: this.deck?.usedPrompts() ?? [],
+      game: this.game.toSnapshot(),
+    };
+  }
+
+  private write(name: string, job: (store: Store, gameId: string) => Promise<void>) {
+    const store = this.store;
+    const id = this.gameId;
+    if (store && id) this.queue.push(name, () => job(store, id));
+  }
+
+  private saveSnapshot() {
+    const snap = this.snapshot();
+    if (!snap) return;
+    const players = this.playerRows();
+    this.write('players', (st, id) => st.upsertPlayers(id, players));
+    this.write('snapshot', (st, id) => st.saveSnapshot(id, { phase: snap.game.phase, round: snap.game.round, snapshot: snap }));
+  }
+
+  private onRecord(r: GameRecord) {
+    switch (r.kind) {
+      case 'round':
+        return this.write('matchups', (st, id) => st.insertMatchups(id, r.round, r.matchups));
+      case 'answers':
+        return this.write('answers', (st, id) => st.insertAnswers(id, r.answers));
+      case 'result':
+        this.write('votes', (st, id) => st.insertVotes(id, r.key, r.votes));
+        return this.write('scores', (st, id) =>
+          st.insertScoreEvents(
+            id,
+            r.results.map((x) => ({
+              playerId: x.playerId,
+              round: r.round,
+              key: r.key,
+              points: x.points,
+              reason: x.sweep ? 'sweep' : x.isSafety ? 'safety' : 'matchup',
+              totalAfter: r.totals[x.playerId] ?? 0,
+            })),
+          ),
+        );
+      case 'gameOver': {
+        const ranked = Object.entries(r.scores).sort((a, b) => b[1] - a[1]);
+        const standings = ranked.map(([playerId, score], i) => ({ playerId, score, rank: i + 1 }));
+        const winnerName = ranked[0] ? this.players.get(ranked[0][0])?.name ?? null : null;
+        // The final snapshot is saved by onPhase right after this.
+        return this.write('finish', (st, id) => st.finishGame(id, { winnerName, standings }));
+      }
+    }
+  }
+
+  private gameDeps() {
+    return {
+      seats: () => this.seats(),
+      onChange: () => this.changed(),
+      onPhase: () => this.saveSnapshot(),
+      record: (r: GameRecord) => this.onRecord(r),
+      prompts: this.deck!,
+      safetyAnswer: () => pick(SAFETY_ANSWERS),
+    };
+  }
+
+  /** Rebuild a room and its running game from a saved snapshot. */
+  static restore(gameId: string, snap: RoomSnapshot, onChange: (room: Room) => void, store: Store | null): Room {
+    const room = new Room(snap.code, snap.settings, snap.joinUrl, onChange, store);
+    room.phase = 'playing';
+    room.gameId = gameId;
+    for (const p of snap.players) room.players.set(p.id, { ...p, socketId: null });
+    room.deck = new PromptDeck(snap.settings.rating, Math.random, snap.usedPrompts);
+    room.game = Game.restore(snap.settings, room.gameDeps(), snap.game);
+    room.changed(); // let bots act on the restored phase
+    return room;
+  }
 
   seats(): Seat[] {
     return [...this.players.values()].map((p) => ({
@@ -59,7 +175,7 @@ export class Room {
       const id = randomUUID();
       this.players.set(id, {
         id,
-        deviceToken: `bot:${id}`,
+        deviceHash: hashDevice(`bot:${id}`),
         name,
         avatar: { preset: pick(BOT_SHAPES), color: pick(BOT_COLORS) },
         role: 'player',
@@ -76,12 +192,13 @@ export class Room {
     if (this.phase !== 'lobby' || this.seated().length < 3) return false;
     this.phase = 'playing';
     this.touch();
-    this.game = new Game(this.settings, {
-      seats: () => this.seats(),
-      onChange: () => this.changed(),
-      prompts: new PromptDeck(this.settings.rating),
-      safetyAnswer: () => pick(SAFETY_ANSWERS),
-    });
+    this.gameId = randomUUID();
+    const seed = randomInt(2 ** 31);
+    const players = this.playerRows();
+    this.write('create', (st, id) => st.createGame({ id, roomCode: this.code, settings: this.settings, seed }));
+    this.write('players', (st, id) => st.upsertPlayers(id, players));
+    this.deck = new PromptDeck(this.settings.rating);
+    this.game = new Game(this.settings, this.gameDeps());
     this.game.start();
     return true;
   }
@@ -98,7 +215,8 @@ export class Room {
     this.onChange(this);
   }
 
-  close() {
+  close(reason: 'abandoned' | null = null) {
+    if (reason && this.game && this.game.phase !== 'gameOver') this.write('abandon', (st, id) => st.setStatus(id, 'abandoned'));
     this.game?.stop();
     this.bots.stop();
   }
@@ -117,7 +235,8 @@ export class Room {
   }
 
   findByDevice(token: string): Player | undefined {
-    for (const p of this.players.values()) if (p.deviceToken === token) return p;
+    const h = hashDevice(token);
+    for (const p of this.players.values()) if (p.deviceHash === h) return p;
     return undefined;
   }
 
@@ -150,7 +269,7 @@ export class Room {
 
     const player: Player = {
       id: randomUUID(),
-      deviceToken: input.deviceToken,
+      deviceHash: hashDevice(input.deviceToken),
       name: input.name,
       avatar: input.avatar,
       role,

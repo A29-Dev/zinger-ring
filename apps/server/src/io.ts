@@ -16,6 +16,7 @@ import {
 } from '@zinger/shared';
 import { makeRoomCode } from './codes';
 import { Room } from './room';
+import type { Store } from './store';
 
 interface SocketData {
   code?: string;
@@ -30,6 +31,9 @@ export interface IoOptions {
   publicUrl: string;
   /** Rooms with no host and no activity for this long are removed. */
   idleMs?: number;
+  store?: Store | null;
+  /** Games saved within this window are picked back up at startup. */
+  resumeWindowMs?: number;
 }
 
 function tokenOk(given: string, expected: string): boolean {
@@ -63,7 +67,7 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
     for (const [code, room] of rooms) {
       if (!room.hostSocketId && Date.now() - room.lastActivity > idle) {
         io.to(code).emit('room:closed', 'The room timed out');
-        room.close();
+        room.close('abandoned');
         rooms.delete(code);
       }
     }
@@ -83,7 +87,7 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       if (!tokenOk(p.data.hostToken, opts.hostToken)) return ack({ ok: false, error: 'Wrong host token' });
       const code = makeRoomCode((c) => rooms.has(c));
       const settings = RoomSettings.parse(p.data.settings);
-      const room = new Room(code, settings, `${opts.publicUrl}/join/${code}`, broadcast);
+      const room = new Room(code, settings, `${opts.publicUrl}/join/${code}`, broadcast, opts.store ?? null);
       room.hostSocketId = socket.id;
       rooms.set(code, room);
       socket.data = { code, kind: 'host' };
@@ -183,5 +187,28 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
     });
   });
 
-  return { io, rooms };
+  /** Pick up games that were running when the server last stopped. */
+  const resume = async () => {
+    const store = opts.store;
+    if (!store) return 0;
+    const saved = await store.loadResumable(opts.resumeWindowMs ?? 3 * 60 * 60_000);
+    let n = 0;
+    for (const { id, snapshot } of saved) {
+      if (rooms.has(snapshot.code)) continue;
+      try {
+        if (snapshot.game.phase === 'gameOver') {
+          await store.setStatus(id, 'finished');
+          continue;
+        }
+        rooms.set(snapshot.code, Room.restore(id, snapshot, broadcast, store));
+        n++;
+      } catch (e) {
+        console.error(`Could not resume game ${id}:`, e);
+        await store.setStatus(id, 'abandoned').catch(() => {});
+      }
+    }
+    return n;
+  };
+
+  return { io, rooms, resume };
 }

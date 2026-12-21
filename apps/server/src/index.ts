@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { attachIo } from './io';
+import { makeStore } from './store';
 
 const port = Number(process.env.PORT ?? 3001);
 const hostToken = process.env.HOST_TOKEN;
@@ -17,10 +18,35 @@ const publicUrl =
 
 const app = express();
 const http = createServer(app);
-const { rooms } = attachIo(http, { hostToken, publicUrl });
+const store = makeStore();
+const { rooms, resume } = attachIo(http, { hostToken, publicUrl, store });
+
+const hostAuth: express.RequestHandler = (req, res, next) => {
+  const given = req.header('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
+  if (given !== hostToken) return void res.status(401).json({ error: 'host token required' });
+  next();
+};
+
+// Game history for the host app.
+app.get('/api/history', hostAuth, async (req, res) => {
+  try {
+    res.json(await store.listGames(Math.min(Number(req.query.limit ?? 30) || 30, 100)));
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  }
+});
+app.get('/api/history/:id', hostAuth, async (req, res) => {
+  try {
+    const g = await store.getGame(String(req.params.id));
+    if (!g) return void res.status(404).json({ error: 'not found' });
+    res.json(g);
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  }
+});
 
 app.get('/healthz', (_req, res) => {
-  res.json({ ok: true, rooms: rooms.size });
+  res.json({ ok: true, rooms: rooms.size, store: store.kind });
 });
 
 // Serve the phone client build (apps/phone/dist) on the same domain.
@@ -36,6 +62,25 @@ if (existsSync(phoneDist)) {
   console.warn(`Phone build not found at ${phoneDist}; run the phone dev server instead`);
 }
 
-http.listen(port, () => {
-  console.log(`Zinger Ring server on :${port} (public ${publicUrl})`);
-});
+resume()
+  .then((n) => n && console.log(`Resumed ${n} game(s) from the last run`))
+  .catch((e) => console.error('Resume failed:', e))
+  .finally(() => {
+    http.listen(port, () => {
+      console.log(`Zinger Ring server on :${port} (public ${publicUrl}, store: ${store.kind})`);
+    });
+  });
+
+// On redeploy/shutdown: save every running game, wait for writes, then exit.
+// The next server process resumes them.
+let shuttingDown = false;
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${sig}: saving ${rooms.size} room(s)…`);
+    const done = Promise.all([...rooms.values()].map((r) => r.saveNow()));
+    await Promise.race([done, new Promise((r) => setTimeout(r, 8000))]);
+    process.exit(0);
+  });
+}

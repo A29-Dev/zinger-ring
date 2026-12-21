@@ -5,6 +5,7 @@ import { connect, type HostSocket } from './socket';
 import { Settings } from './screens/Settings';
 import { Lobby } from './screens/Lobby';
 import { GameStage } from './screens/Game';
+import { History } from './screens/History';
 
 export function App() {
   const sock = useRef<HostSocket | null>(null);
@@ -14,23 +15,26 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [room, setRoom] = useState<RoomState | null>(null);
   const [error, setError] = useState('');
+  const [view, setView] = useState<'main' | 'history'>('main');
+  const serverUrl = useRef('');
 
   useEffect(() => {
     let s: HostSocket | undefined;
     window.zinger.getConfig().then((cfg) => {
       token.current = cfg.hostToken;
       botsWanted.current = cfg.bots;
+      serverUrl.current = cfg.serverUrl;
       if (!cfg.hostToken) setError('No host token set. Add ZINGER_HOST_TOKEN to apps/host/.env');
       s = connect(cfg.serverUrl);
       sock.current = s;
       s.on('connect', () => {
         setConnected(true);
         // Take our room back after a network drop.
-        const code = sessionStorage.getItem('zr.room');
+        const code = localStorage.getItem('zr.room');
         if (code) {
           s!.emit('host:resume', { hostToken: token.current, code }, (r) => {
             if (!r.ok) {
-              sessionStorage.removeItem('zr.room');
+              localStorage.removeItem('zr.room');
               setRoom(null);
             }
           });
@@ -51,7 +55,7 @@ export function App() {
     setError('');
     sock.current?.emit('host:createRoom', { hostToken: token.current, settings }, (r) => {
       if (!r.ok) return setError(r.error);
-      sessionStorage.setItem('zr.room', r.data.code);
+      localStorage.setItem('zr.room', r.data.code);
       if (botsWanted.current > 0) sock.current?.emit('host:addBots', { count: botsWanted.current });
     });
   };
@@ -65,7 +69,7 @@ export function App() {
           offset={offset}
           onSkip={() => sock.current?.emit('host:skip')}
           onNewRoom={() => {
-            sessionStorage.removeItem('zr.room');
+            localStorage.removeItem('zr.room');
             setRoom(null);
           }}
         />
@@ -76,12 +80,16 @@ export function App() {
           onStart={() => sock.current?.emit('host:startGame')}
           onAddBot={() => sock.current?.emit('host:addBots', { count: 1 })}
           onNewRoom={() => {
-            sessionStorage.removeItem('zr.room');
+            localStorage.removeItem('zr.room');
             setRoom(null);
           }}
         />
       ) : (
-        <Settings disabled={!connected} error={error} onCreate={createRoom} />
+        view === 'history' ? (
+          <History serverUrl={serverUrl.current} hostToken={token.current} onBack={() => setView('main')} />
+        ) : (
+          <Settings disabled={!connected} error={error} onCreate={createRoom} onHistory={() => setView('history')} />
+        )
       )}
     </Stage>
   );

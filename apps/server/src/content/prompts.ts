@@ -17,7 +17,15 @@ export class PromptDeck {
   constructor(
     private rating: RoomSettings['rating'],
     private rng: Rng = Math.random,
-  ) {}
+    used: Iterable<string> = [],
+  ) {
+    this.used = new Set(used);
+  }
+
+  /** Prompts dealt so far (saved so a resumed game doesn't repeat them). */
+  usedPrompts(): string[] {
+    return [...this.used];
+  }
 
   private draw(pool: 'adult' | 'family'): string {
     const src = pool === 'adult' ? ADULT_PROMPTS : FAMILY_PROMPTS;
