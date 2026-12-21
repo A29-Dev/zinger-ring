@@ -66,8 +66,6 @@ export class Room {
   private forging = false;
   /** Claude's safety answers by prompt, used up one at a time. */
   private safety = new Map<string, string[]>();
-  private modQueue: { matchupId: string; playerId: string; text: string; prompt: string }[] = [];
-  private modTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     readonly code: string,
@@ -182,37 +180,10 @@ export class Room {
     }
   }
 
-  /** A player's answer: word list now, Claude's check right after (a flagged answer is swapped before anyone sees it). */
+  /** A player's answer goes in exactly as typed: answers are never checked or censored (the host can still hide one). */
   submitAnswer(playerId: string, promptId: string, raw: string): { ok: true } | { ok: false; error: string } {
     if (!this.game) return { ok: false, error: 'Not now' };
-    if (failsWordList(raw, this.settings.rating))
-      return { ok: false, error: this.settings.rating === 'family' ? 'Keep it family-friendly!' : 'Try a different answer' };
-    const r = this.game.submitAnswer(playerId, promptId, raw);
-    if (r.ok && this.ai?.enabled) {
-      const m = this.game.matchupDetail(this.game.matchupIndexOf(promptId));
-      const mine = m?.answers.find((a) => a.playerId === playerId);
-      if (m && mine) this.queueModeration({ matchupId: promptId, playerId, text: mine.text, prompt: m.prompt });
-    }
-    return r;
-  }
-
-  private queueModeration(item: { matchupId: string; playerId: string; text: string; prompt: string }) {
-    this.modQueue.push(item);
-    // Batch answers that land close together into one call.
-    this.modTimer ??= setTimeout(() => {
-      this.modTimer = null;
-      const batch = this.modQueue.splice(0);
-      void this.ai!
-        .moderate(batch.map((b) => ({ kind: 'answer' as const, text: b.text, prompt: b.prompt })), this.settings.rating, 6000)
-        .then((verdicts) =>
-          verdicts?.forEach((v, i) => {
-            if (v.allowed || !this.game) return;
-            const b = batch[i];
-            const done = this.game.censorAnswer(b.matchupId, b.playerId, b.text);
-            console.log(`[${this.code}] moderation removed an answer (${v.reason})${done ? '' : ' — too late to swap'}`);
-          }),
-        );
-    }, 700);
+    return this.game.submitAnswer(playerId, promptId, raw);
   }
 
   /** Write-your-own: bots write their prompts (borrowed from the bank) over a few seconds. */
@@ -449,7 +420,6 @@ export class Room {
     this.game?.stop();
     this.bots.stop();
     this.botPromptTimers.forEach(clearTimeout);
-    if (this.modTimer) clearTimeout(this.modTimer);
   }
 
   touch() {

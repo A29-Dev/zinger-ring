@@ -206,6 +206,13 @@ export class Game {
     return token;
   }
 
+  /** Give a running hold more time (an improv scene that runs long must never be cut off). */
+  extendHold(token: number, capMs: number) {
+    if (!this.held || token !== this.holdToken || this.stopped) return;
+    if (this.holdTimer) clearTimeout(this.holdTimer);
+    this.holdTimer = setTimeout(() => this.release(token), capMs);
+  }
+
   /** End a hold. The phase then runs for tailMs, or its full time if not given. Stale tokens do nothing. */
   release(token: number, tailMs?: number) {
     if (!this.held || token !== this.holdToken || this.stopped) return;
@@ -546,25 +553,6 @@ export class Game {
     if (this.allAnswered()) this.advance();
     else this.deps.onChange();
     return { ok: true };
-  }
-
-  /**
-   * Moderation said no: swap the answer for a safety answer (half points), before anyone sees it.
-   * Returns false if it is too late (votes have started on it) or the answer changed since it was checked.
-   */
-  censorAnswer(matchupId: string, playerId: string, checkedText: string): boolean {
-    const m = this.matchups.find((x) => x.id === matchupId);
-    const a = m?.answers.get(playerId);
-    if (!m || !a || a.isSafety || a.text !== checkedText) return false;
-    const idx = this.matchups.indexOf(m);
-    const notShownYet = this.phase === 'writing' || ((this.phase === 'voting' || this.phase === 'reveal') && idx > this.matchIdx);
-    if (!notShownYet) {
-      // Already on screen: hide it instead. Past matchups are left alone.
-      return idx === this.matchIdx && (this.phase === 'voting' || this.phase === 'reveal') ? this.hide(m, playerId) : false;
-    }
-    m.answers.set(playerId, { text: this.deps.safetyAnswer(m.prompt), isSafety: true });
-    this.deps.onChange();
-    return true;
   }
 
   /** The host's "hide answer" button: the answer on screen is blanked out and scores like a safety answer. */

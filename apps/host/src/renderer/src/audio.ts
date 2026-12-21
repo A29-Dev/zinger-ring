@@ -165,23 +165,32 @@ class AudioEngine {
     return this.waitEnd(this.load(src, gain));
   }
 
-  /** Play to the end; give up on errors or if it runs far too long. */
+  /** Play to the end; give up on errors, or if it stops moving. A clip that is still playing is never cut off. */
   private waitEnd(el: HTMLAudioElement): Promise<void> {
     this.current = el;
     return new Promise((resolve) => {
-      let t = setTimeout(done, 45_000);
+      let last = -1;
+      let t: ReturnType<typeof setTimeout>;
+      const check = () => {
+        // Still playing and moving forward: keep waiting (long improv scenes, slow loads).
+        if (!el.paused && !el.ended && el.currentTime > last) {
+          last = el.currentTime;
+          t = setTimeout(check, 5000);
+        } else done();
+      };
       function done() {
         clearTimeout(t);
         el.onended = el.onerror = null;
         resolve();
       }
+      t = setTimeout(check, 45_000);
       el.onended = done;
       el.onerror = done;
       el.addEventListener('ended', done, { once: true });
       el.onloadedmetadata = () => {
         if (isFinite(el.duration)) {
           clearTimeout(t);
-          t = setTimeout(done, el.duration * 1000 + 1500);
+          t = setTimeout(check, el.duration * 1000 + 1500);
         }
       };
       el.play().catch(done);

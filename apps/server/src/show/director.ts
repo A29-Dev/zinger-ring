@@ -36,7 +36,7 @@ export class Director {
   private said: string[] = [];
   private moments: string[] = [];
   private reads = new Map<string, Promise<CueItem | null>>();
-  private improvs = new Map<string, Promise<CueItem[] | null>>();
+  private improvs = new Map<string, Promise<{ items: CueItem[]; seconds: number } | null>>();
   private hotSeated = new Set<string>();
   private hotSeatAnswer: ((text: string | null) => void) | null = null;
   private opened = false;
@@ -214,7 +214,12 @@ export class Director {
     const improv = this.improvs.get(m.id);
     if (improv && ep === this.epoch) {
       const scene = await withTimeout(improv, 15_000);
-      if (scene) await this.play(ep, scene, 'improv');
+      if (scene && ep === this.epoch) {
+        // The whole scene plays out: hold the game for as long as it runs, plus room for slow loading.
+        const capMs = (scene.seconds + 25) * 1000;
+        g.extendHold(token, capMs);
+        await this.play(ep, scene.items, 'improv', capMs);
+      }
     }
     if (ep === this.epoch) g.release(token, 1500);
   }
@@ -255,7 +260,7 @@ export class Director {
     if (ep === this.epoch) g.release(token, 2500);
   }
 
-  private async makeImprov(g: Game, index: number): Promise<CueItem[] | null> {
+  private async makeImprov(g: Game, index: number): Promise<{ items: CueItem[]; seconds: number } | null> {
     const m = g.matchupDetail(index)!;
     const answers = m.answers.map((a) => `${this.name(a.playerId)}: "${a.text}"`).join(' / ');
     const out = await this.writer.write(Improv, {
@@ -281,13 +286,22 @@ export class Director {
       this.say(out.outro, TTS_RICH, 0),
     ]);
     if (!scene) return null;
-    return [
+    const items: CueItem[] = [
       { type: 'baked', name: 'stinger_improv' },
       ...(intro ? [intro] : []),
       scene,
       { type: 'baked', name: 'crowd_laugh' },
       ...(outro ? [outro] : []),
     ];
+    // How long it all plays: clips are 128 kbps MP3 (16,000 bytes a second), plus the stinger and laugh.
+    const seconds =
+      items.reduce((t, it) => {
+        if (!('url' in it)) return t + 4;
+        const id = it.url.match(/([a-f0-9]{32})\.mp3$/)?.[1];
+        const bytes = id ? this.voice.get(id)?.length ?? 0 : 0;
+        return t + (bytes ? bytes / 16_000 : 15);
+      }, 0) + 2;
+    return { items, seconds };
   }
 
   private async scores(g: Game, ep: number) {
@@ -432,7 +446,7 @@ export class Director {
   }
 
   /** Send a cue to the host and wait until it has played (or a cap passes, or the moment is over). */
-  private play(ep: number, items: CueItem[], kind: Cue['kind']): Promise<void> {
+  private play(ep: number, items: CueItem[], kind: Cue['kind'], capMs?: number): Promise<void> {
     if (ep !== this.epoch || !items.length || !this.deps.hostOnline()) return Promise.resolve();
     const cue: Cue = { id: randomUUID(), kind, items };
     this.deps.emit(cue);
@@ -442,7 +456,7 @@ export class Director {
         this.waiting.delete(cue.id);
         resolve();
       };
-      const t = setTimeout(done, kind === 'improv' ? 50_000 : 30_000);
+      const t = setTimeout(done, capMs ?? (kind === 'improv' ? 50_000 : 30_000));
       this.waiting.set(cue.id, done);
     });
   }

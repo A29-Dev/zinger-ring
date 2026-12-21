@@ -32,6 +32,23 @@ describe('MC hold', () => {
     expect(game.phase).toBe('writing');
   });
 
+  it('extendHold gives a long improv scene all the time it needs', () => {
+    const { game } = setup();
+    game.start();
+    const t = game.hold(60_000);
+    vi.advanceTimersByTime(50_000);
+    game.extendHold(t, 90_000); // the scene starts late and runs long
+    vi.advanceTimersByTime(80_000); // well past the original cap
+    expect(game.phase).toBe('roundIntro');
+    expect(game.view().held).toBe(true);
+    game.extendHold(t + 1, 1); // a stale token does nothing
+    vi.advanceTimersByTime(5);
+    expect(game.view().held).toBe(true);
+    game.release(t, 100);
+    vi.advanceTimersByTime(100);
+    expect(game.phase).toBe('writing');
+  });
+
   it('releases by itself at the cap so a lost host cannot freeze the game', () => {
     const { game } = setup();
     game.start();

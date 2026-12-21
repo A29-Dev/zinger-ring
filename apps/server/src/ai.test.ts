@@ -9,7 +9,7 @@ afterEach(() => vi.useRealTimers());
 
 const avatar = { preset: 'blob', color: '#ff8800' };
 
-/** A stand-in for Claude: answers instantly, flags any text containing "BANNED". */
+/** A stand-in for Claude: answers instantly; its moderator flags any text containing "BANNED" (used for names and prompts). */
 function fakeAi(over: Partial<Assistant> = {}): Assistant {
   return {
     enabled: true,
@@ -63,29 +63,34 @@ describe('Claude backstage', () => {
     room.close();
   });
 
-  it('rejects slurs, and swearing in family games, before they are saved', () => {
-    const fam = table('family');
-    fam.room.startGame();
+  it('never censors answers: they go in exactly as typed, even in family games', async () => {
+    const { room, sam } = table('family');
+    room.startGame();
     vi.advanceTimersByTime(TIMINGS.roundIntroMs);
-    const [p] = fam.room.game!.youView(fam.room.seats().find((s) => s.id === fam.sam.id)!).prompts;
-    expect(fam.room.submitAnswer(fam.sam.id, p.id, 'holy shit')).toEqual({ ok: false, error: 'Keep it family-friendly!' });
-    expect(fam.room.submitAnswer(fam.sam.id, p.id, 'holy moly').ok).toBe(true);
-    fam.room.close();
+    await vi.advanceTimersByTimeAsync(0);
+    const seat = room.seats().find((s) => s.id === sam.id)!;
+    const [p1, p2] = room.game!.youView(seat).prompts;
+    expect(room.submitAnswer(sam.id, p1.id, 'holy shit, something BANNED').ok).toBe(true);
+    expect(room.submitAnswer(sam.id, p2.id, 'n1gger').ok).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    const mine = (id: string) => room.game!.matchupDetail(room.game!.matchupIndexOf(id))!.answers.find((a) => a.playerId === sam.id)!;
+    expect(mine(p1.id)).toMatchObject({ text: 'holy shit, something BANNED', isSafety: false });
+    expect(mine(p2.id).isSafety).toBe(false);
+    room.close();
   });
 
-  it('swaps an answer Claude flags for a safety answer before voting, and uses Claude safety answers', async () => {
+  it('uses Claude safety answers only for someone who ran out of time', async () => {
     const { room, sam } = table();
     room.startGame();
     vi.advanceTimersByTime(TIMINGS.roundIntroMs);
-    await vi.advanceTimersByTimeAsync(0); // safety answers arrive
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 100 && room.game!.phase === 'writing'; i++) vi.advanceTimersByTime(1000);
     const seat = room.seats().find((s) => s.id === sam.id)!;
-    const [p1] = room.game!.youView(seat).prompts;
-    expect(room.submitAnswer(sam.id, p1.id, 'something BANNED here').ok).toBe(true);
-    await vi.advanceTimersByTimeAsync(800); // moderation batch runs
-    const m = room.game!.matchupDetail(room.game!.matchupIndexOf(p1.id))!;
-    const mine = m.answers.find((a) => a.playerId === sam.id)!;
-    expect(mine.isSafety).toBe(true);
-    expect(mine.text).toMatch(/^claude safety/);
+    const sams = Array.from({ length: room.game!.matchupCount }, (_, i) => room.game!.matchupDetail(i)!)
+      .flatMap((m) => m.answers)
+      .filter((a) => a.playerId === seat.id);
+    expect(sams).toHaveLength(2);
+    for (const a of sams) expect(a).toMatchObject({ isSafety: true, text: expect.stringMatching(/^claude safety/) });
     room.close();
   });
 
