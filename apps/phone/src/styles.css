@@ -77,3 +77,15 @@ button.big:active:not(:disabled) { transform: translate(3px, 3px); box-shadow: 1
 .voting.final .vote-btn.picked { background: var(--yellow); }
 .pips { position: absolute; right: 10px; top: 6px; color: var(--pink, #ff5fa2); font-size: 18px; letter-spacing: 2px; }
 .voting { overflow-y: auto; }
+
+/* Lobby: add prompts */
+.lobby-prompts { width: 100%; margin-top: 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.lobby-prompts.open { align-items: stretch; }
+.lobby-prompts .status.small { font-size: 13px; opacity: 0.8; margin: 0; }
+button.secondary {
+  font: inherit; font-weight: 800; padding: 10px 16px; border-radius: 10px;
+  border: 3px solid var(--ink, #1b1430); background: #fff; color: var(--ink, #1b1430);
+  box-shadow: 3px 3px 0 var(--ink, #1b1430); cursor: pointer;
+}
+button.secondary:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink, #1b1430); }
+button.link { font: inherit; background: none; border: 0; text-decoration: underline; color: inherit; cursor: pointer; padding: 6px; }

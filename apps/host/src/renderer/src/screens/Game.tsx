@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GameView, HostControlAction, PublicPlayer, RoomState } from '@zinger/shared';
+import { PROMPTS_EACH, type GameView, type HostControlAction, type PublicPlayer, type RoomState } from '@zinger/shared';
 import { AvatarIcon } from '../components/Avatar';
 import { PixelCursor } from '../components/Desktop';
 import { HostTimer } from '../components/Timer';
@@ -17,6 +17,17 @@ export function GameStage({ room, offset, onSkip, onControl, onNewRoom }: Props)
 
   let screen: JSX.Element;
   switch (g.phase) {
+    case 'promptWriting':
+      screen = (
+        <Writing
+          g={g}
+          players={room.players}
+          headline={`Write ${PROMPTS_EACH} prompts on your phone!`}
+          counts={room.promptCounts ?? {}}
+          needed={PROMPTS_EACH}
+        />
+      );
+      break;
     case 'roundIntro':
       screen = <RoundIntro g={g} />;
       break;
@@ -42,7 +53,9 @@ export function GameStage({ room, offset, onSkip, onControl, onNewRoom }: Props)
 
   const answers = g.matchup?.answers.length ?? 0;
   const total =
-    g.phase === 'writing'
+    g.phase === 'promptWriting'
+      ? PROMPT_WRITING_SECONDS
+      : g.phase === 'writing'
       ? room.settings.answerSeconds
       : room.settings.voteSeconds + (g.roundKind === 'main' ? 0 : answers * (g.roundKind === 'final' ? 3 : 2));
   return (
@@ -50,7 +63,7 @@ export function GameStage({ room, offset, onSkip, onControl, onNewRoom }: Props)
       <Win title="room" color="ink" className="corner-code">
         {room.code}
       </Win>
-      {(g.phase === 'writing' || g.phase === 'voting') && <HostTimer deadline={g.deadline} offset={offset} totalSeconds={total} lastCall={g.phase === 'writing' && room.settings.narrator} />}
+      {(g.phase === 'writing' || g.phase === 'voting' || g.phase === 'promptWriting') && <HostTimer deadline={g.deadline} offset={offset} totalSeconds={total} lastCall={g.phase === 'writing' && room.settings.narrator} />}
       <div key={key} className="screen-wrap">
         {screen}
       </div>
@@ -90,7 +103,23 @@ function RoundIntro({ g }: { g: GameView }) {
   );
 }
 
-function Writing({ g, players }: { g: GameView; players: PublicPlayer[] }) {
+/** Matches the server's TIMINGS.promptWritingMs. */
+const PROMPT_WRITING_SECONDS = 150;
+
+function Writing({
+  g,
+  players,
+  headline,
+  counts,
+  needed,
+}: {
+  g: GameView;
+  players: PublicPlayer[];
+  headline?: string;
+  counts?: Record<string, number>;
+  needed?: number;
+}) {
+  const goal = needed ?? g.answersNeeded;
   const grid = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (grid.current) winsCascade(grid.current.querySelectorAll('.writer'));
@@ -98,22 +127,22 @@ function Writing({ g, players }: { g: GameView; players: PublicPlayer[] }) {
   return (
     <div className="center-col">
       <div className="headline">
-        {g.roundKind === 'bonus'
+        {headline ?? (g.roundKind === 'bonus'
           ? 'Write the question on your phone!'
           : g.roundKind === 'final'
             ? 'Final answers on your phone!'
-            : 'Answer the prompts on your phone!'}
+            : 'Answer the prompts on your phone!')}
       </div>
       <div ref={grid} className="writing-grid">
         {players.map((p) => {
-          const n = g.submitted[p.id] ?? 0;
-          const done = n >= g.answersNeeded;
+          const n = (counts ?? g.submitted)[p.id] ?? 0;
+          const done = n >= goal;
           return (
             <Win key={p.id} title={done ? 'done!' : 'typing...'} color="lilac" className={`writer ${done ? 'done' : ''}`}>
               <AvatarIcon avatar={p.avatar} size={110} />
               <div className="pname">{p.name}</div>
               <div className="ticks">
-                {Array.from({ length: g.answersNeeded }, (_, i) => (
+                {Array.from({ length: goal }, (_, i) => (
                   <span key={i} className={i < n ? 'on' : ''} />
                 ))}
               </div>

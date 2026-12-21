@@ -2,6 +2,10 @@
 const pick = <T>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)];
 
 const LINES = {
+  promptWriting: [
+    "Tonight you write the prompts. Five each. Whatever you type, one of your friends has to answer it, so choose violence.",
+    'Phones out, writers! Five prompts each. Make them weird, make them nasty, make them about someone in this room.',
+  ],
   roundIntro: [
     'Round {round}! Points are worth more now, so the stakes are higher and the jokes are, statistically, worse.',
     'Round {round}. Fresh prompts, fresh shame. Phones out.',

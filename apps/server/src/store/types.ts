@@ -19,7 +19,23 @@ export interface RoomSnapshot {
   settings: RoomSettings;
   players: PlayerRow[];
   usedPrompts: string[];
+  /** Prompts players wrote for this game (lobby + write-your-own). */
+  roomPrompts?: RoomPrompt[];
   game: GameSnapshot;
+}
+
+/** A prompt a player wrote. */
+export interface RoomPrompt {
+  text: string;
+  authorId: string | null;
+  authorName: string | null;
+}
+
+/** A saved prompt from the group's library (the Custom pack). */
+export interface LibraryPrompt {
+  text: string;
+  authorName: string | null;
+  rating: 'adult' | 'family';
 }
 
 export interface GameSummary {
@@ -57,6 +73,9 @@ export interface Store {
   ): Promise<void>;
   finishGame(gameId: string, f: { winnerName: string | null; standings: { playerId: string; score: number; rank: number }[] }): Promise<void>;
   setStatus(gameId: string, status: 'abandoned' | 'finished'): Promise<void>;
+  /** Add prompts to the group's library; duplicates (any case) are skipped. */
+  addPrompts(rows: { text: string; authorName: string | null; rating: 'adult' | 'family'; roomCode: string; gameId: string | null }[]): Promise<void>;
+  listPrompts(): Promise<LibraryPrompt[]>;
   loadResumable(maxAgeMs: number): Promise<{ id: string; snapshot: RoomSnapshot }[]>;
   listGames(limit: number): Promise<GameSummary[]>;
   getGame(id: string): Promise<GameDetail | null>;

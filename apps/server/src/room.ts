@@ -1,5 +1,5 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import type { Avatar, Cue, Role, RoomSettings, RoomState } from '@zinger/shared';
+import { isBlocked, PROMPT_MAX, PROMPT_MIN, PROMPTS_EACH, type Avatar, type Cue, type Role, type RoomSettings, type RoomState } from '@zinger/shared';
 import { BOT_ANSWERS, BOT_NAMES, SAFETY_ANSWERS } from './content/answers';
 import { PromptDeck } from './content/prompts';
 import { BotDriver } from './game/bots';
@@ -7,7 +7,10 @@ import { Game, type GameRecord, type Seat } from './game/game';
 import { Director } from './show/director';
 import type { Voicebox } from './show/tts';
 import type { Writer } from './show/writer';
-import { WriteQueue, type PlayerRow, type RoomSnapshot, type Store } from './store';
+import { WriteQueue, type LibraryPrompt, type PlayerRow, type RoomPrompt, type RoomSnapshot, type Store } from './store';
+
+/** Most prompts one player can add to a game (lobby + prompt writing). */
+export const PROMPTS_PER_PLAYER_MAX = 20;
 
 /** The live MC's services, shared by every room. */
 export interface ShowServices {
@@ -52,6 +55,11 @@ export class Room {
   onCue: (cue: Cue) => void = () => {};
   onFlush: () => void = () => {};
   show: ShowServices | null = null;
+  /** Prompts players wrote for this game (lobby + write-your-own), dealt before anything else. */
+  roomPrompts: RoomPrompt[] = [];
+  /** The group's saved prompts (the Custom pack); null until loaded. */
+  library: LibraryPrompt[] | null = null;
+  private botPromptTimers: ReturnType<typeof setTimeout>[] = [];
 
   constructor(
     readonly code: string,
@@ -62,6 +70,69 @@ export class Room {
     private store: Store | null = null,
   ) {
     this.queue = new WriteQueue(code);
+    void this.loadLibrary();
+  }
+
+  /** Load the group's saved prompts (shown as a count in the lobby, dealt by the Custom pack). */
+  async loadLibrary() {
+    if (!this.store) return;
+    try {
+      this.library = await this.store.listPrompts();
+      if (this.settings.promptPack === 'custom') this.deck?.setLibrary(this.library);
+      this.onChange(this);
+    } catch (e) {
+      console.warn(`[${this.code}] could not load the prompt library:`, (e as Error).message);
+    }
+  }
+
+  /** Prompts this player has written for this game. */
+  promptsBy(playerId: string) {
+    return this.roomPrompts.filter((p) => p.authorId === playerId).length;
+  }
+
+  /** A player adds a prompt: any time in the lobby, or while everyone writes theirs (write-your-own). */
+  addPrompt(playerId: string, raw: string): { ok: true; mine: number } | { ok: false; error: string } {
+    const me = this.players.get(playerId);
+    if (!me) return { ok: false, error: 'Join the room first' };
+    const writing = this.game?.phase === 'promptWriting' && me.role === 'player';
+    if (this.phase !== 'lobby' && !writing) return { ok: false, error: 'Prompts can be added in the lobby' };
+    const text = raw.normalize('NFKC').replace(/\s+/g, ' ').trim();
+    if (text.length < PROMPT_MIN) return { ok: false, error: `At least ${PROMPT_MIN} characters` };
+    if (text.length > PROMPT_MAX) return { ok: false, error: `At most ${PROMPT_MAX} characters` };
+    if (isBlocked(text)) return { ok: false, error: 'Try a different prompt' };
+    if (this.promptsBy(playerId) >= PROMPTS_PER_PLAYER_MAX) return { ok: false, error: `That's ${PROMPTS_PER_PLAYER_MAX} — plenty!` };
+    if (this.roomPrompts.some((p) => p.text.toLowerCase() === text.toLowerCase())) return { ok: false, error: 'Someone already wrote that one' };
+    this.touch();
+    this.storePrompt({ text, authorId: me.id, authorName: me.name }, !me.isBot);
+    if (writing && this.seated().every((p) => this.promptsBy(p.id) >= PROMPTS_EACH)) this.game!.promptsReady();
+    this.changed();
+    return { ok: true, mine: this.promptsBy(playerId) };
+  }
+
+  private storePrompt(p: RoomPrompt, save: boolean) {
+    this.roomPrompts.push(p);
+    this.deck?.addRoomPrompts([p]);
+    // Human prompts join the group's library (the Custom pack) straight away, so an abandoned game still keeps them.
+    if (save && this.store) {
+      const row = { text: p.text, authorName: p.authorName, rating: this.settings.rating, roomCode: this.code, gameId: this.gameId };
+      this.store.addPrompts([row]).then(
+        () => this.library && !this.library.some((l) => l.text.toLowerCase() === p.text.toLowerCase()) && this.library.push({ text: p.text, authorName: p.authorName, rating: row.rating }),
+        (e) => console.warn(`[${this.code}] could not save a prompt:`, (e as Error).message),
+      );
+    }
+  }
+
+  /** Write-your-own: bots write their prompts (borrowed from the bank) over a few seconds. */
+  private botsWritePrompts() {
+    const bots = this.seated().filter((p) => p.isBot);
+    const ideas = this.deck?.sample(bots.length * PROMPTS_EACH) ?? [];
+    bots.forEach((b, i) => {
+      for (let k = 0; k < PROMPTS_EACH; k++) {
+        const text = ideas[i * PROMPTS_EACH + k];
+        if (!text) continue;
+        this.botPromptTimers.push(setTimeout(() => this.addPrompt(b.id, text), 1500 + Math.random() * 6000 + k * 900));
+      }
+    });
   }
 
   /** Save the current state and wait for every queued write (shutdown). */
@@ -99,6 +170,7 @@ export class Room {
       settings: this.settings,
       players: this.playerRows(),
       usedPrompts: this.deck?.usedPrompts() ?? [],
+      roomPrompts: this.roomPrompts,
       game: this.game.toSnapshot(),
     };
   }
@@ -159,6 +231,7 @@ export class Room {
       onHotSeatAnswer: (id: string, text: string | null) => this.director?.onHotSeatAnswer(id, text),
       record: (r: GameRecord) => this.onRecord(r),
       prompts: this.deck!,
+      promptsToWrite: (id: string) => Math.max(0, PROMPTS_EACH - this.promptsBy(id)),
       safetyAnswer: () => pick(SAFETY_ANSWERS),
     };
   }
@@ -177,7 +250,10 @@ export class Room {
     room.phase = 'playing';
     room.gameId = gameId;
     for (const p of snap.players) room.players.set(p.id, { ...p, socketId: null });
-    room.deck = new PromptDeck(snap.settings.rating, Math.random, snap.usedPrompts);
+    room.deck = new PromptDeck(snap.settings.rating, Math.random, snap.usedPrompts, snap.settings.promptPack);
+    room.roomPrompts = snap.roomPrompts ?? [];
+    room.deck.addRoomPrompts(room.roomPrompts);
+    if (room.library) room.deck.setLibrary(room.library);
     room.game = Game.restore(snap.settings, room.gameDeps(), snap.game);
     room.changed(); // let bots act on the restored phase
     return room;
@@ -224,10 +300,17 @@ export class Room {
     const players = this.playerRows();
     this.write('create', (st, id) => st.createGame({ id, roomCode: this.code, settings: this.settings, seed }));
     this.write('players', (st, id) => st.upsertPlayers(id, players));
-    this.deck = new PromptDeck(this.settings.rating);
+    this.deck = new PromptDeck(this.settings.rating, Math.random, [], this.settings.promptPack);
+    this.deck.addRoomPrompts(this.roomPrompts);
+    if (this.settings.promptPack === 'custom' && this.library) this.deck.setLibrary(this.library);
     this.makeDirector();
     this.game = new Game(this.settings, this.gameDeps());
     this.game.start();
+    if (this.game.phase === 'promptWriting') {
+      this.botsWritePrompts();
+      // Lobby prompts may already cover everyone.
+      if (this.seated().every((p) => this.promptsBy(p.id) >= PROMPTS_EACH)) this.game.promptsReady();
+    }
     return true;
   }
 
@@ -267,6 +350,7 @@ export class Room {
     this.director?.stop();
     this.game?.stop();
     this.bots.stop();
+    this.botPromptTimers.forEach(clearTimeout);
   }
 
   touch() {
@@ -358,6 +442,8 @@ export class Room {
       audienceCount: [...this.players.values()].filter((p) => p.role === 'audience').length,
       hostConnected: this.hostSocketId !== null,
       joinUrl: this.joinUrl,
+      promptCounts: Object.fromEntries(this.seated().map((p) => [p.id, this.promptsBy(p.id)])),
+      libraryCount: this.library ? this.library.filter((l) => this.settings.rating === 'adult' || l.rating === 'family').length : null,
       game: this.game?.view() ?? null,
     };
   }

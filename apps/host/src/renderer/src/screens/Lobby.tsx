@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { MIN_PLAYERS, type PublicPlayer, type RoomState } from '@zinger/shared';
+import { MIN_PLAYERS, PROMPTS_EACH, type PublicPlayer, type RoomState } from '@zinger/shared';
 import { AvatarIcon } from '../components/Avatar';
 import { Win } from '../components/Win';
 import { idleBob, winPop } from '../motion';
@@ -14,6 +14,7 @@ export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: Ro
   const host = room.joinUrl.replace(/^https?:\/\//, '').replace(/\/join\/.*$/, '');
   const slots = Array.from({ length: room.settings.maxPlayers }, (_, i) => room.players[i]);
   const canStart = room.players.length >= MIN_PLAYERS;
+  const added = Object.values(room.promptCounts ?? {}).reduce((a, b) => a + b, 0);
 
   return (
     <div className="lobby">
@@ -28,14 +29,20 @@ export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: Ro
         </Win>
         <p className="meta">
           {room.settings.rating === 'family' ? 'Family-friendly' : 'Adult content'} ·{' '}
-          {room.settings.mainRounds === 'unlimited' ? 'Unlimited rounds' : `${room.settings.mainRounds} rounds`}
+          {room.settings.promptPack === 'writeYourOwn'
+            ? `Write your own (${PROMPTS_EACH} each)`
+            : room.settings.mainRounds === 'unlimited'
+              ? 'Unlimited rounds'
+              : `${room.settings.mainRounds} rounds`}
+          {room.settings.promptPack === 'custom' && room.libraryCount !== null && ` · Custom pack (${room.libraryCount} prompts)`}
+          {added > 0 && ` · ${added} new prompt${added === 1 ? '' : 's'} added`}
           {room.audienceCount > 0 && ` · ${room.audienceCount} in the audience`}
         </p>
       </div>
       <div className="lobby-right">
         <Win title={`C:\\PLAYERS — ${room.players.length} of ${room.settings.maxPlayers} connected`} color="blue" className="players-win">
         <div className="grid">
-          {slots.map((p, i) => (p ? <PlayerCard key={p.id} p={p} i={i} onKick={onKick} /> : <div key={`e${i}`} className="slot empty">waiting...</div>))}
+          {slots.map((p, i) => (p ? <PlayerCard key={p.id} p={p} i={i} onKick={onKick} prompts={room.promptCounts?.[p.id] ?? 0} /> : <div key={`e${i}`} className="slot empty">waiting...</div>))}
         </div>
         </Win>
         <div className="lobby-actions">
@@ -56,7 +63,7 @@ export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: Ro
   );
 }
 
-function PlayerCard({ p, i, onKick }: { p: PublicPlayer; i: number; onKick: (id: string) => void }) {
+function PlayerCard({ p, i, onKick, prompts }: { p: PublicPlayer; i: number; onKick: (id: string) => void; prompts: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const face = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -74,6 +81,7 @@ function PlayerCard({ p, i, onKick }: { p: PublicPlayer; i: number; onKick: (id:
       {p.isVip && <div className="badge">VIP</div>}
       {p.isBot && <div className="badge bot">BOT</div>}
       {!p.connected && <div className="badge away">away</div>}
+      {prompts > 0 && <div className="badge pen" title="Prompts added">✏️ {prompts}</div>}
       <button className="kick" onClick={() => onKick(p.id)} title="Kick">✕</button>
     </div>
   );

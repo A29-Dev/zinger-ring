@@ -74,6 +74,8 @@ export class Director {
     const run = (f: (g: Game, ep: number) => Promise<void>) =>
       f(g, ep).catch((e) => console.warn('[director]', g.phase, e instanceof Error ? e.message : e));
     switch (g.phase) {
+      case 'promptWriting':
+        return void run((g, ep) => this.promptWriting(g, ep));
       case 'roundIntro':
         return void run((g, ep) => this.roundIntro(g, ep));
       case 'writing':
@@ -91,6 +93,18 @@ export class Director {
 
   // ---------- moments ----------
 
+  /** Write-your-own: the MC opens the show while everyone writes prompts. The timer keeps running. */
+  private async promptWriting(g: Game, ep: number) {
+    this.opened = true;
+    void this.play(ep, [{ type: 'baked', name: 'vo_open' }, { type: 'baked', name: 'stinger_round' }], 'open');
+    const task =
+      'Tonight the players write the prompts themselves: five each, on their phones, right now. Hype it up in two short sentences, and warn them that whatever they write, their friends will have to answer.';
+    const out = await this.writer.write(Line, { ...this.style(true), context: this.context(g), task });
+    const line = out?.line ?? fallback('promptWriting', {});
+    const item = await this.say(line, TTS_RICH, 2);
+    if (item) await this.play(ep, [item], 'roundIntro');
+  }
+
   private async roundIntro(g: Game, ep: number) {
     const token = g.hold(CAPS.roundIntro);
     const opening: CueItem[] = [];
@@ -100,7 +114,7 @@ export class Director {
     }
     opening.push({ type: 'baked', name: 'stinger_round' });
     void this.play(ep, opening, 'open');
-    const total = this.deps.settings().mainRounds;
+    const total = g.view().totalRounds;
     const task =
       g.kind === 'bonus'
         ? 'Announce the BONUS round, called Backwards: everyone gets the same ANSWER on their phone and has to write the question that leads to it. Then everyone votes for their favourite question. Explain it in two quick, funny sentences.'

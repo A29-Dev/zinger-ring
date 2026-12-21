@@ -9,6 +9,7 @@ import {
   HostResume,
   PlayerAnswer,
   PlayerHotSeat,
+  PlayerPrompt,
   PlayerJoin,
   PlayerVote,
   PlayerVotes,
@@ -201,6 +202,15 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       if (!room?.game || !me || !p.success) return ack({ ok: false, error: 'Not now' });
       const r = room.game.answerHotSeat(me.id, p.data.text);
       ack(r.ok ? { ok: true, data: null } : r);
+    });
+
+    socket.on('player:prompt', (raw, ack) => {
+      const room = roomOf();
+      const p = PlayerPrompt.safeParse(raw);
+      const me = room?.findBySocket(socket.id);
+      if (!room || !me || !p.success) return ack({ ok: false, error: 'Not now' });
+      const r = room.addPrompt(me.id, p.data.text);
+      ack(r.ok ? { ok: true, data: { mine: r.mine } } : r);
     });
 
     socket.on('player:vote', (raw) => {

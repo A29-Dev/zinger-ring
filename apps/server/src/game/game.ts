@@ -75,7 +75,16 @@ export interface GameDeps {
   /** Called on every phase change (after onChange), e.g. to save a snapshot. */
   onPhase?: () => void;
   record?: (r: GameRecord) => void;
-  prompts: { take: (n: number) => string[]; takeBackwards?: () => string };
+  prompts: {
+    take: (n: number) => string[];
+    takeBackwards?: () => string;
+    /** Prompts with who wrote them, so nobody is dealt their own. */
+    takeItems?: (n: number) => { text: string; author: string | null; authorId?: string | null }[];
+    /** Player-written prompts not dealt yet (write-your-own plays until this is 0). */
+    customLeft?: () => number;
+  };
+  /** Write-your-own: prompts this player still has to write. */
+  promptsToWrite?: (playerId: string) => number;
   safetyAnswer: () => string;
   rng?: Rng;
   now?: () => number;
@@ -84,6 +93,8 @@ export interface GameDeps {
 }
 
 export const TIMINGS = {
+  /** Write-your-own: time to write the prompts before the first round. */
+  promptWritingMs: 150_000,
   roundIntroMs: 4500,
   revealMs: 7500,
   scoresMs: 8000,
@@ -151,7 +162,20 @@ export class Game {
 
   start() {
     for (const s of this.players()) this.scores.set(s.id, 0);
+    if (this.writeYourOwn) {
+      this.kind = 'main';
+      return this.enter('promptWriting', TIMINGS.promptWritingMs);
+    }
     this.startRound();
+  }
+
+  /** Write-your-own: everyone has written their prompts, so start now. */
+  promptsReady() {
+    if (this.phase === 'promptWriting' && !this.held) this.advance();
+  }
+
+  private get writeYourOwn() {
+    return this.settings.promptPack === 'writeYourOwn';
   }
 
   stop() {
@@ -301,7 +325,11 @@ export class Game {
 
   get awaitingHost() {
     return (
-      this.phase === 'scores' && this.kind === 'main' && this.settings.mainRounds === 'unlimited' && !this.endAfterRound
+      this.phase === 'scores' &&
+      this.kind === 'main' &&
+      this.settings.mainRounds === 'unlimited' &&
+      !this.writeYourOwn &&
+      !this.endAfterRound
     );
   }
 
@@ -329,6 +357,8 @@ export class Game {
       this.endAfterRound = false;
       return this.toFinal();
     }
+    // Write-your-own plays until every prompt the players wrote has been used.
+    if (this.writeYourOwn) return (this.deps.prompts.customLeft?.() ?? 0) > 0 ? this.startRound() : this.afterMain();
     const total = this.settings.mainRounds;
     if (total !== 'unlimited' && this.mainRound >= total) return this.afterMain();
     return this.startRound();
@@ -338,8 +368,12 @@ export class Game {
     return this.deps.seats().filter((s) => s.role === 'player');
   }
 
-  private get totalRounds() {
-    return this.settings.mainRounds;
+  private get totalRounds(): number | 'unlimited' {
+    if (!this.writeYourOwn) return this.settings.mainRounds;
+    // Rounds so far plus enough to use up what is left (one prompt per pair).
+    const perRound = Math.max(1, this.players().length) // a ring: one matchup per player;
+    const done = this.phase === 'promptWriting' ? 0 : this.mainRound;
+    return Math.max(done, done + Math.ceil((this.deps.prompts.customLeft?.() ?? 0) / perRound));
   }
 
   private startRound() {
@@ -350,7 +384,7 @@ export class Game {
     const ids = this.players().map((p) => p.id);
     for (const id of ids) if (!this.scores.has(id)) this.scores.set(id, 0);
     const pairs = pairPlayers(ids, this.rng, this.pastPairs);
-    const prompts = this.deps.prompts.take(pairs.length);
+    const prompts = this.dealAvoidingAuthors(pairs);
     this.matchups = pairs.map((players, i) => {
       this.pastPairs.add(pairKey(...players));
       return {
@@ -366,6 +400,29 @@ export class Game {
     this.matchIdx = -1;
     this.recordRound();
     this.enter('roundIntro', TIMINGS.roundIntroMs);
+  }
+
+  /** One prompt per pair, swapped around so nobody answers a prompt they wrote (when that is possible). */
+  private dealAvoidingAuthors(pairs: string[][]): string[] {
+    if (!this.deps.prompts.takeItems) return this.deps.prompts.take(pairs.length);
+    const items = this.deps.prompts.takeItems(pairs.length);
+    const seats = this.players();
+    const authorOf = (it: (typeof items)[number]) =>
+      it.authorId ?? (it.author ? seats.find((s) => s.name.toLowerCase() === it.author!.toLowerCase())?.id ?? null : null);
+    const clash = (i: number, j: number) => {
+      const a = authorOf(items[i]);
+      return !!a && pairs[j].includes(a);
+    };
+    // Few pairs, so a short random search finds an order with the fewest clashes (usually none).
+    const clashes = (o: number[]) => o.reduce((n, it, j) => n + (clash(it, j) ? 1 : 0), 0);
+    let order = items.map((_, i) => i); // order[j] = item for pair j
+    let best = clashes(order);
+    for (let t = 0; t < 300 && best > 0; t++) {
+      const o = shuffle(order, this.rng);
+      const c = clashes(o);
+      if (c < best) [order, best] = [o, c];
+    }
+    return order.map((i) => items[i].text);
   }
 
   /** Bonus or final: everyone answers one prompt, then votes across all the answers. */
@@ -430,6 +487,8 @@ export class Game {
   private advance() {
     if (this.stopped) return;
     switch (this.phase) {
+      case 'promptWriting':
+        return this.startRound();
       case 'roundIntro':
         return this.enter('writing', this.settings.answerSeconds * 1000 + TIMINGS.graceMs);
       case 'writing':
@@ -710,6 +769,7 @@ export class Game {
       votedFor,
       votes,
       ownAnswerId,
+      promptsToWrite: this.phase === 'promptWriting' && seat.role === 'player' ? (this.deps.promptsToWrite?.(seat.id) ?? 0) : 0,
       inMatchup: !!(voting && this.kind === 'main' && m.players.includes(seat.id)),
       hotSeat:
         this.hotSeat && this.hotSeat.playerId === seat.id && !this.hotSeat.answered

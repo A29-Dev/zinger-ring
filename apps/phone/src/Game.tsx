@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ANSWER_MAX, FINAL_MAX_PER_ANSWER, HOT_SEAT_MAX, type RoomState, type RoundKind, type YouView } from '@zinger/shared';
+import { ANSWER_MAX, FINAL_MAX_PER_ANSWER, HOT_SEAT_MAX, PROMPT_MAX, PROMPTS_EACH, type RoomState, type RoundKind, type YouView } from '@zinger/shared';
 import { socket, vibrate } from './socket';
 import { Timer } from './Timer';
 
@@ -21,6 +21,21 @@ export function GameScreen({ room, you, offset }: { room: RoomState; you: YouVie
 
   let body: JSX.Element;
   switch (g.phase) {
+    case 'promptWriting':
+      body =
+        you?.role === 'player' ? (
+          you.promptsToWrite > 0 ? (
+            <PromptWriter
+              heading={`Prompt ${PROMPTS_EACH - you.promptsToWrite + 1} of ${PROMPTS_EACH}`}
+              hint="Write a prompt your friends have to answer"
+            />
+          ) : (
+            <Info big="Nice!" small="Waiting for everyone else to finish their prompts…" />
+          )
+        ) : (
+          <Info big="Players are writing prompts…" small="The game starts in a moment" />
+        );
+      break;
     case 'roundIntro':
       body =
         g.roundKind === 'bonus' ? (
@@ -61,10 +76,10 @@ export function GameScreen({ room, you, offset }: { room: RoomState; you: YouVie
   }
 
   if (hotSeat) body = <HotSeat question={hotSeat.question} kind={hotSeat.kind} />;
-  const title = hotSeat ? 'HOT_SEAT.EXE' : g.phase === 'writing' ? 'answer.txt' : g.phase === 'voting' ? 'vote.exe' : 'zinger_ring.exe';
+  const title = hotSeat ? 'HOT_SEAT.EXE' : g.phase === 'promptWriting' ? 'prompts.txt' : g.phase === 'writing' ? 'answer.txt' : g.phase === 'voting' ? 'vote.exe' : 'zinger_ring.exe';
   return (
     <section className={`card game ${hotSeat ? 'hot' : ''}`} data-title={title}>
-      {hotSeat ? <Timer deadline={hotSeat.deadline} offset={offset} /> : (g.phase === 'writing' || g.phase === 'voting') && <Timer deadline={g.deadline} offset={offset} />}
+      {hotSeat ? <Timer deadline={hotSeat.deadline} offset={offset} /> : (g.phase === 'writing' || g.phase === 'voting' || g.phase === 'promptWriting') && <Timer deadline={g.deadline} offset={offset} />}
       {body}
       {g.held && !hotSeat && g.phase !== 'writing' && <p className="mc-talking">🎙️ The MC has the mic…</p>}
     </section>
@@ -118,6 +133,57 @@ function Info({ big, small }: { big: string; small?: string }) {
       <p className="info-big">{big}</p>
       {small && <p className="info-small">{small}</p>}
     </div>
+  );
+}
+
+/** Write a prompt for the group (lobby, or the write-your-own phase). */
+export function PromptWriter({ heading, hint, onAdded }: { heading?: string; hint?: string; onAdded?: (mine: number) => void }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+  const submit = () => {
+    if (!text.trim() || sending) return;
+    setSending(true);
+    socket.emit('player:prompt', { text }, (r) => {
+      setSending(false);
+      if (r.ok) {
+        setText('');
+        setError('');
+        vibrate(25);
+        onAdded?.(r.data.mine);
+      } else setError(r.error);
+    });
+  };
+  return (
+    <form
+      className="writing"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      {heading && <p className="count">{heading}</p>}
+      {hint && <p className="status">{hint}</p>}
+      <textarea
+        value={text}
+        maxLength={PROMPT_MAX}
+        rows={3}
+        placeholder="e.g. The worst thing to find in your sandwich"
+        enterKeyHint="send"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      />
+      <p className="chars">{PROMPT_MAX - text.length}</p>
+      {error && <p className="error">{error}</p>}
+      <button className="big" disabled={!text.trim() || sending}>
+        Add prompt
+      </button>
+    </form>
   );
 }
 

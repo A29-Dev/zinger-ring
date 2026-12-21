@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { RoomSettings } from '@zinger/shared';
-import type { GameDetail, GameSummary, PlayerRow, RoomSnapshot, Store } from './types';
+import type { GameDetail, GameSummary, LibraryPrompt, PlayerRow, RoomSnapshot, Store } from './types';
 
 const check = <T>(r: { data: T; error: { message: string } | null }): T => {
   if (r.error) throw new Error(r.error.message);
@@ -46,6 +46,21 @@ export class SupabaseStore implements Store {
         { onConflict: 'id' },
       ),
     );
+  }
+
+  async addPrompts(rows: { text: string; authorName: string | null; rating: 'adult' | 'family'; roomCode: string; gameId: string | null }[]) {
+    // One at a time: the unique index is on lower(text), which upsert cannot target.
+    for (const r of rows) {
+      const { error } = await this.db
+        .from('zinger_prompts')
+        .insert({ text: r.text, author_name: r.authorName, rating: r.rating, room_code: r.roomCode, game_id: r.gameId });
+      if (error && (error as { code?: string }).code !== '23505') throw new Error(error.message);
+    }
+  }
+
+  async listPrompts(): Promise<LibraryPrompt[]> {
+    const rows = check(await this.db.from('zinger_prompts').select('text, author_name, rating').order('created_at').limit(5000)) as any[];
+    return rows.map((r) => ({ text: r.text, authorName: r.author_name, rating: r.rating }));
   }
 
   async insertMatchups(gameId: string, round: number, rows: { key: string; idx: number; prompt: string; players: string[]; kind?: string }[]) {

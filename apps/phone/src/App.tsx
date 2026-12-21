@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { GAME_NAME, MIN_PLAYERS, NAME_MAX, type Avatar, type Role, type RoomState, type YouView } from '@zinger/shared';
-import { GameScreen } from './Game';
+import { GAME_NAME, MIN_PLAYERS, NAME_MAX, PROMPTS_EACH, type Avatar, type Role, type RoomState, type YouView } from '@zinger/shared';
+import { GameScreen, PromptWriter } from './Game';
 import { deviceToken, socket, vibrate } from './socket';
 
 const COLORS = ['#ff5d73', '#ffb347', '#ffe156', '#5be37d', '#4cc9f0', '#7b6cff', '#f15bb5', '#c9c9c9'];
@@ -177,6 +177,7 @@ export function App() {
           ) : (
             <p className="status">You're in! Waiting for the VIP to start…</p>
           )}
+          {me.role === 'player' && <LobbyPrompts room={room} playerId={me.playerId} />}
         </section>
       ) : room.game ? (
         <GameScreen room={room} you={you?.playerId === me.playerId ? you : null} offset={offset} />
@@ -186,6 +187,34 @@ export function App() {
         </section>
       )}
     </main>
+  );
+}
+
+/** Lobby: anyone can add prompts for tonight (they also join the group's Custom pack). */
+function LobbyPrompts({ room, playerId }: { room: RoomState; playerId: string }) {
+  const [open, setOpen] = useState(false);
+  const mine = room.promptCounts[playerId] ?? 0;
+  const pack = room.settings.promptPack;
+  const note =
+    pack === 'writeYourOwn'
+      ? `Tonight everyone writes ${PROMPTS_EACH} prompts. Get ahead now!`
+      : 'Add your own prompts. They get played first tonight.';
+  if (!open)
+    return (
+      <div className="lobby-prompts">
+        <p className="status small">{note}</p>
+        <button className="secondary" onClick={() => setOpen(true)}>
+          ✏️ Add prompts{mine ? ` (${mine} added)` : ''}
+        </button>
+      </div>
+    );
+  return (
+    <div className="lobby-prompts open">
+      <PromptWriter heading={mine ? `${mine} added` : 'Your prompt'} />
+      <button className="link" onClick={() => setOpen(false)}>
+        Done
+      </button>
+    </div>
   );
 }
 

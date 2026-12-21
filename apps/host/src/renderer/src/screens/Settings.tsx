@@ -1,9 +1,15 @@
 import { useState } from 'react';
-import { DEFAULT_MAX_PLAYERS, MAX_PLAYERS_LIMIT, MIN_PLAYERS, type RoomSettings } from '@zinger/shared';
+import { DEFAULT_MAX_PLAYERS, MAX_PLAYERS_LIMIT, MIN_PLAYERS, PROMPTS_EACH, type RoomSettings } from '@zinger/shared';
 import { Win } from '../components/Win';
 import { audio } from '../audio';
 
 const SAVED = 'zr.settings';
+
+const PACK_NOTES: Record<RoomSettings['promptPack'], string> = {
+  base: 'The built-in prompts',
+  writeYourOwn: `Everyone writes ${PROMPTS_EACH} at the start`,
+  custom: 'Every prompt your group has written',
+};
 
 export function Settings({ disabled, error, onCreate, onHistory }: { disabled: boolean; error: string; onCreate: (s: Partial<RoomSettings>) => void; onHistory: () => void }) {
   const [s, setS] = useState<RoomSettings>(() => ({
@@ -17,6 +23,7 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
     narrator: true,
     bonusRound: true,
     finalRound: true,
+    promptPack: 'base',
     ...JSON.parse(localStorage.getItem(SAVED) ?? '{}'),
   }));
   const set = <K extends keyof RoomSettings>(k: K, v: RoomSettings[K]) => {
@@ -33,6 +40,18 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
         <Row label="Max players">
           <Stepper value={s.maxPlayers} min={MIN_PLAYERS} max={MAX_PLAYERS_LIMIT} onChange={(v) => set('maxPlayers', v)} />
         </Row>
+        <Row label={<>Prompts<small>{PACK_NOTES[s.promptPack]}</small></>}>
+          <div className="seg">
+            <button className={s.promptPack === 'base' ? 'on' : ''} onClick={() => set('promptPack', 'base')}>Base pack</button>
+            <button className={s.promptPack === 'writeYourOwn' ? 'on' : ''} onClick={() => set('promptPack', 'writeYourOwn')}>Write your own</button>
+            <button className={s.promptPack === 'custom' ? 'on' : ''} onClick={() => set('promptPack', 'custom')}>Custom</button>
+          </div>
+        </Row>
+        {s.promptPack === 'writeYourOwn' ? (
+          <Row label={<>Main rounds<small>Plays until every prompt has been used</small></>}>
+            <span className="seg-note">Auto</span>
+          </Row>
+        ) : (
         <Row label="Main rounds">
           <div className="seg">
             {[1, 2, 3, 4, 5].map((n) => (
@@ -41,6 +60,7 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
             <button className={s.mainRounds === 'unlimited' ? 'on' : ''} onClick={() => set('mainRounds', 'unlimited')}>∞</button>
           </div>
         </Row>
+        )}
         <Row label={<>Extra rounds<small>Backwards bonus, then the final</small></>}>
           <div className="seg">
             <button className={s.bonusRound ? 'on' : ''} onClick={() => set('bonusRound', !s.bonusRound)}>Bonus</button>

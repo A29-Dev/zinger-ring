@@ -1,5 +1,5 @@
 import type { RoomSettings } from '@zinger/shared';
-import type { GameDetail, GameSummary, PlayerRow, RoomSnapshot, Store } from './types';
+import type { GameDetail, GameSummary, LibraryPrompt, PlayerRow, RoomSnapshot, Store } from './types';
 
 interface MemGame {
   id: string;
@@ -58,6 +58,16 @@ export class MemoryStore implements Store {
     const g = this.g(id);
     for (const p of players) g.players.set(p.id, { ...p, score: g.players.get(p.id)?.score ?? null, rank: g.players.get(p.id)?.rank ?? null });
   }
+  readonly prompts: LibraryPrompt[] = [];
+  async addPrompts(rows: { text: string; authorName: string | null; rating: 'adult' | 'family' }[]) {
+    for (const r of rows)
+      if (!this.prompts.some((p) => p.text.toLowerCase() === r.text.toLowerCase()))
+        this.prompts.push({ text: r.text, authorName: r.authorName, rating: r.rating });
+  }
+  async listPrompts() {
+    return [...this.prompts];
+  }
+
   async insertMatchups(id: string, round: number, rows: { key: string; idx: number; prompt: string; players: string[]; kind?: string }[]) {
     for (const r of rows) this.g(id).matchups.set(r.key, { round, prompt: r.prompt, players: r.players });
   }

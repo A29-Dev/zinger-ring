@@ -8,6 +8,16 @@ export const RoomCode = z
 
 export const ContentRating = z.enum(['adult', 'family']);
 
+/**
+ * Where prompts come from. base = the built-in bank; writeYourOwn = everyone writes PROMPTS_EACH
+ * at the start and the game plays through all of them; custom = every prompt this group has written.
+ */
+export const PromptPack = z.enum(['base', 'writeYourOwn', 'custom']);
+export type PromptPack = z.infer<typeof PromptPack>;
+export const PROMPTS_EACH = 5;
+export const PROMPT_MIN = 3;
+export const PROMPT_MAX = 100;
+
 export const RoomSettings = z.object({
   maxPlayers: z.number().int().min(MIN_PLAYERS).max(MAX_PLAYERS_LIMIT).default(DEFAULT_MAX_PLAYERS),
   audience: z.boolean().default(true),
@@ -22,6 +32,7 @@ export const RoomSettings = z.object({
   bonusRound: z.boolean().default(true),
   /** Everyone answers one prompt and spreads votes: big points, then the winner. */
   finalRound: z.boolean().default(true),
+  promptPack: PromptPack.default('base'),
 });
 export type RoomSettings = z.infer<typeof RoomSettings>;
 
@@ -55,13 +66,17 @@ export const RoomState = z.object({
   audienceCount: z.number().int(),
   hostConnected: z.boolean(),
   joinUrl: z.string(),
+  /** Prompts players added for this game (lobby + prompt writing), by player id. */
+  promptCounts: z.record(z.number().int()),
+  /** Prompts in the group's saved library (the Custom pack), or null if unknown. */
+  libraryCount: z.number().int().nullable(),
   game: z.lazy(() => GameView).nullable(),
 });
 export type RoomState = z.infer<typeof RoomState>;
 
 // ---------- game views ----------
 
-export const GamePhase = z.enum(['roundIntro', 'writing', 'voting', 'reveal', 'scores', 'gameOver']);
+export const GamePhase = z.enum(['promptWriting', 'roundIntro', 'writing', 'voting', 'reveal', 'scores', 'gameOver']);
 export type GamePhase = z.infer<typeof GamePhase>;
 
 export const RoundKind = z.enum(['main', 'bonus', 'final']);
@@ -139,6 +154,8 @@ export const YouView = z.object({
   /** This device's own answer in a bonus/final vote: it cannot vote for it. */
   ownAnswerId: z.string().nullable(),
   inMatchup: z.boolean(),
+  /** Write-your-own: prompts this player still has to write before the game starts. */
+  promptsToWrite: z.number().int(),
   /** Set when the MC is asking this device a question it has not answered yet. */
   hotSeat: z.object({ kind: z.lazy(() => HotSeatKind), question: z.string(), deadline: z.number() }).nullable(),
 });
@@ -208,6 +225,8 @@ export const HostControl = z.object({
 });
 export type HostControlAction = z.infer<typeof HostControl>['action'];
 export const PlayerHotSeat = z.object({ text: z.string().max(500) });
+/** A prompt a player wrote (lobby, or the write-your-own phase). */
+export const PlayerPrompt = z.object({ text: z.string().max(500) });
 export const HostCueDone = z.object({ id: z.string().max(64) });
 
 export const PlayerJoin = z.object({
@@ -235,6 +254,7 @@ export interface ClientToServerEvents {
   'host:control': (p: z.input<typeof HostControl>) => void;
   'host:addBots': (p: z.input<typeof HostAddBots>) => void;
   'host:cueDone': (p: z.input<typeof HostCueDone>) => void;
+  'player:prompt': (p: z.input<typeof PlayerPrompt>, ack: (r: Ack<{ mine: number }>) => void) => void;
   'player:hotSeat': (p: z.input<typeof PlayerHotSeat>, ack: (r: Ack<null>) => void) => void;
   'player:answer': (p: z.input<typeof PlayerAnswer>, ack: (r: Ack<null>) => void) => void;
   'player:vote': (p: z.input<typeof PlayerVote>) => void;

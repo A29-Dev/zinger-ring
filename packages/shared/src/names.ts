@@ -29,3 +29,17 @@ export function cleanName(raw: string): NameCheck {
   if (BLOCKED.some((w) => sq.includes(w))) return { ok: false, reason: 'Pick a different name' };
   return { ok: true, name };
 }
+
+/**
+ * Slurs and hate words for prompts. Adult games allow swearing, so only these are blocked.
+ * Matched per word (after undoing leetspeak) so "grape", "spicy" or "raccoon" are fine.
+ */
+const PROMPT_BLOCKED = [/^nigg/, /^fag(s|got|gots)?$/, /^retard/, /^trann(y|ies)$/, /^kikes?$/, /^spics?$/, /^chinks?$/, /^coons?$/, /^pakis?$/, /^pedo/, /^paedo/, /^molest/, /^hitler/, /^nazi/];
+
+/** True if the text contains a slur or hate word (prompts, answers). */
+export function isBlocked(raw: string): boolean {
+  return raw
+    .split(/\s+/)
+    .map(squash)
+    .some((w) => PROMPT_BLOCKED.some((re) => re.test(w)));
+}
