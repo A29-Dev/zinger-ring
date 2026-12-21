@@ -7,6 +7,14 @@ const LINES = {
     'Round {round}. Fresh prompts, fresh shame. Phones out.',
     "Here comes round {round}. Somebody in this room is about to peak, and it isn't me.",
   ],
+  bonus: [
+    "Bonus round! It's called Backwards. I give you the answer, you write the question. Simple. Unless you're stupid.",
+    'Time for Backwards: the answer is on your phone, now tell me what the question was. Make it filthy, make it clever, ideally both.',
+  ],
+  final: [
+    "It's the final! One prompt, everybody answers, three votes each, never on yourself. Huge points. Anyone can still win, yes, even you.",
+    'Final round. Big points, no mercy. Three votes each, spread the love or ruin a friendship.',
+  ],
   sweep: ['{name} took every single vote. Total domination. Disgusting. I love it.', 'A clean sweep for {name}! The rest of you should be embarrassed.'],
   flop: ['Not one vote. Not one! {name}, that answer is now legally a crime scene.', '{name}, zero votes. The silence is deafening.'],
   safety: ["{name} ran out of time and got a safety answer. That's the comedy equivalent of a participation trophy."],

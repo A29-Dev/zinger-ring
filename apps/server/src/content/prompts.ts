@@ -2,6 +2,7 @@ import type { RoomSettings } from '@zinger/shared';
 import { shuffle, type Rng } from '../game/assign';
 import { ADULT_PROMPTS } from './prompts-adult';
 import { FAMILY_PROMPTS } from './prompts-family';
+import { BACKWARDS_ADULT, BACKWARDS_FAMILY } from './backwards';
 
 export { ADULT_PROMPTS, FAMILY_PROMPTS };
 
@@ -49,5 +50,15 @@ export class PromptDeck {
       if (!out.includes(p)) out.push(p);
     }
     return out;
+  }
+
+  /** An answer for the Backwards bonus round, not dealt before in this game. */
+  takeBackwards(): string {
+    const pool = this.rating === 'adult' && this.rng() < ADULT_SHARE ? [...BACKWARDS_ADULT, ...BACKWARDS_FAMILY] : BACKWARDS_FAMILY;
+    const fresh = pool.filter((p) => !this.used.has(p));
+    const src = fresh.length ? fresh : pool;
+    const p = src[Math.floor(this.rng() * src.length)];
+    this.used.add(p);
+    return p;
   }
 }

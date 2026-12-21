@@ -18,6 +18,10 @@ export const RoomSettings = z.object({
   events: z.boolean().default(true),
   /** The live AI MC (Claude writes, ElevenLabs speaks). Off = silent classic mode. */
   narrator: z.boolean().default(true),
+  /** After the main rounds: the Backwards round (see the answer, write the question). */
+  bonusRound: z.boolean().default(true),
+  /** Everyone answers one prompt and spreads votes: big points, then the winner. */
+  finalRound: z.boolean().default(true),
 });
 export type RoomSettings = z.infer<typeof RoomSettings>;
 
@@ -60,6 +64,13 @@ export type RoomState = z.infer<typeof RoomState>;
 export const GamePhase = z.enum(['roundIntro', 'writing', 'voting', 'reveal', 'scores', 'gameOver']);
 export type GamePhase = z.infer<typeof GamePhase>;
 
+export const RoundKind = z.enum(['main', 'bonus', 'final']);
+export type RoundKind = z.infer<typeof RoundKind>;
+
+/** Final round: each voter hands out this many votes, at most FINAL_MAX_PER_ANSWER on one answer. */
+export const FINAL_VOTES = 3;
+export const FINAL_MAX_PER_ANSWER = 2;
+
 export const AnswerResult = z.object({
   answerId: z.string(),
   playerId: z.string(),
@@ -87,7 +98,17 @@ export type MatchupView = z.infer<typeof MatchupView>;
 export const GameView = z.object({
   phase: GamePhase,
   round: z.number().int(),
+  /** main = head-to-head pairs; bonus = Backwards (one answer, write the question); final = everyone, one prompt. */
+  roundKind: RoundKind,
+  /** Main rounds played so far (bonus and final do not count). */
+  mainRound: z.number().int(),
   totalRounds: z.union([z.number().int(), z.literal('unlimited')]),
+  /** Unlimited mode: the scores screen waits for the host to choose another round or the finale. */
+  awaitingHost: z.boolean(),
+  /** The host asked to wrap up once this round ends. */
+  endAfterRound: z.boolean(),
+  /** How many votes each voter hands out this matchup (3 in the final, else 1). */
+  votesPerVoter: z.number().int(),
   multiplier: z.number(),
   /** Epoch ms when the current phase ends, or null if it waits on the host. */
   deadline: z.number().nullable(),
@@ -113,6 +134,10 @@ export const YouView = z.object({
   prompts: z.array(z.object({ id: z.string(), text: z.string(), answered: z.boolean() })),
   canVote: z.boolean(),
   votedFor: z.string().nullable(),
+  /** Every answer id this device voted for (repeats allowed in the final). */
+  votes: z.array(z.string()),
+  /** This device's own answer in a bonus/final vote: it cannot vote for it. */
+  ownAnswerId: z.string().nullable(),
   inMatchup: z.boolean(),
   /** Set when the MC is asking this device a question it has not answered yet. */
   hotSeat: z.object({ kind: z.lazy(() => HotSeatKind), question: z.string(), deadline: z.number() }).nullable(),
@@ -176,6 +201,12 @@ export const HostKick = z.object({ playerId: z.string() });
 export const HostAddBots = z.object({ count: z.number().int().min(1).max(10) });
 export const PlayerAnswer = z.object({ promptId: z.string().max(64), text: z.string().max(500) });
 export const PlayerVote = z.object({ answerId: z.string().max(64) });
+/** Final round: the whole set of votes at once (answer ids, repeats allowed). */
+export const PlayerVotes = z.object({ answerIds: z.array(z.string().max(64)).min(1).max(FINAL_VOTES) });
+export const HostControl = z.object({
+  action: z.enum(['endAfterRound', 'cancelEndAfterRound', 'skipToFinal', 'endNow', 'anotherRound', 'toFinale']),
+});
+export type HostControlAction = z.infer<typeof HostControl>['action'];
 export const PlayerHotSeat = z.object({ text: z.string().max(500) });
 export const HostCueDone = z.object({ id: z.string().max(64) });
 
@@ -201,11 +232,13 @@ export interface ClientToServerEvents {
   'host:kick': (p: z.input<typeof HostKick>) => void;
   'host:startGame': () => void;
   'host:skip': () => void;
+  'host:control': (p: z.input<typeof HostControl>) => void;
   'host:addBots': (p: z.input<typeof HostAddBots>) => void;
   'host:cueDone': (p: z.input<typeof HostCueDone>) => void;
   'player:hotSeat': (p: z.input<typeof PlayerHotSeat>, ack: (r: Ack<null>) => void) => void;
   'player:answer': (p: z.input<typeof PlayerAnswer>, ack: (r: Ack<null>) => void) => void;
   'player:vote': (p: z.input<typeof PlayerVote>) => void;
+  'player:votes': (p: z.input<typeof PlayerVotes>, ack: (r: Ack<null>) => void) => void;
   'player:join': (p: z.input<typeof PlayerJoin>, ack: (r: JoinAck) => void) => void;
   'player:startGame': () => void;
 }

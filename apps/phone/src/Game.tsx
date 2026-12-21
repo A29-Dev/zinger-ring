@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ANSWER_MAX, HOT_SEAT_MAX, type RoomState, type YouView } from '@zinger/shared';
+import { ANSWER_MAX, FINAL_MAX_PER_ANSWER, HOT_SEAT_MAX, type RoomState, type RoundKind, type YouView } from '@zinger/shared';
 import { socket, vibrate } from './socket';
 import { Timer } from './Timer';
 
@@ -22,10 +22,17 @@ export function GameScreen({ room, you, offset }: { room: RoomState; you: YouVie
   let body: JSX.Element;
   switch (g.phase) {
     case 'roundIntro':
-      body = <Info big={`Round ${g.round}`} small={g.multiplier > 1 ? `Points ×${g.multiplier}` : 'Get your thinking cap on'} />;
+      body =
+        g.roundKind === 'bonus' ? (
+          <Info big="Backwards!" small="You get the answer. Write the question." />
+        ) : g.roundKind === 'final' ? (
+          <Info big="The Final" small="One prompt, three votes each, huge points" />
+        ) : (
+          <Info big={`Round ${g.mainRound}`} small={g.multiplier > 1 ? `Points ×${g.multiplier}` : 'Get your thinking cap on'} />
+        );
       break;
     case 'writing':
-      body = you?.role === 'player' ? <Writing you={you} /> : <Info big="Players are writing…" small="You'll vote in a moment" />;
+      body = you?.role === 'player' ? <Writing you={you} kind={g.roundKind} /> : <Info big="Players are writing…" small="You'll vote in a moment" />;
       break;
     case 'voting':
       body = <Voting room={room} you={you} />;
@@ -34,7 +41,11 @@ export function GameScreen({ room, you, offset }: { room: RoomState; you: YouVie
       body = <Info big="Eyes on the screen!" small={you?.role === 'player' ? `You have ${myScore.toLocaleString()} points` : ''} />;
       break;
     case 'scores':
-      body = <Info big="Scores!" small={you?.role === 'player' ? `You have ${myScore.toLocaleString()} points` : ''} />;
+      body = g.awaitingHost ? (
+        <Info big="Another round?" small="The host is deciding…" />
+      ) : (
+        <Info big="Scores!" small={you?.role === 'player' ? `You have ${myScore.toLocaleString()} points` : ''} />
+      );
       break;
     case 'gameOver': {
       const ranked = Object.entries(g.scores).sort((a, b) => b[1] - a[1]);
@@ -110,7 +121,7 @@ function Info({ big, small }: { big: string; small?: string }) {
   );
 }
 
-function Writing({ you }: { you: YouView }) {
+function Writing({ you, kind }: { you: YouView; kind: RoundKind }) {
   const next = you.prompts.find((p) => !p.answered);
   const done = you.prompts.filter((p) => p.answered).length;
   const [text, setText] = useState('');
@@ -144,15 +155,23 @@ function Writing({ you }: { you: YouView }) {
         submit();
       }}
     >
-      <p className="count">
-        Prompt {done + 1} of {you.prompts.length}
-      </p>
-      <p className="prompt">{next.text}</p>
+      {kind === 'bonus' ? (
+        <>
+          <p className="count">The answer is…</p>
+          <p className="prompt">“{next.text}”</p>
+          <p className="count">What was the question?</p>
+        </>
+      ) : (
+        <>
+          <p className="count">{kind === 'final' ? 'Final prompt' : `Prompt ${done + 1} of ${you.prompts.length}`}</p>
+          <p className="prompt">{next.text}</p>
+        </>
+      )}
       <textarea
         value={text}
         maxLength={ANSWER_MAX}
         rows={3}
-        placeholder="Your answer"
+        placeholder={kind === 'bonus' ? 'Your question' : 'Your answer'}
         autoFocus
         enterKeyHint="send"
         onChange={(e) => {
@@ -180,22 +199,85 @@ function Voting({ room, you }: { room: RoomState; you: YouView | null }) {
   if (!m || !you) return <Info big="Eyes on the screen!" />;
   if (you.inMatchup) return <Info big="That's you up there!" small="Sit tight while they vote" />;
   if (!you.canVote) return <Info big="Eyes on the screen!" />;
+  if (room.game!.votesPerVoter > 1) return <FinalVoting room={room} you={you} />;
+  const pool = room.game!.roundKind !== 'main';
   return (
     <div className="voting">
-      <p className="prompt small">{m.prompt}</p>
+      <p className="prompt small">{pool && room.game!.roundKind === 'bonus' ? `A: “${m.prompt}”` : m.prompt}</p>
       {m.answers.map((a, i) => (
         <button
           key={a.id}
-          className={`vote-btn v${i} ${you.votedFor === a.id ? 'picked' : ''} ${you.votedFor && you.votedFor !== a.id ? 'faded' : ''}`}
+          disabled={a.id === you.ownAnswerId}
+          className={`vote-btn v${pool ? 'p' : i} ${a.id === you.ownAnswerId ? 'own' : ''} ${you.votedFor === a.id ? 'picked' : ''} ${you.votedFor && you.votedFor !== a.id ? 'faded' : ''}`}
           onClick={() => {
             vibrate(35);
             socket.emit('player:vote', { answerId: a.id });
           }}
         >
           {a.text}
+          {a.id === you.ownAnswerId && <small> (yours)</small>}
         </button>
       ))}
-      <p className="hint">{you.votedFor ? 'Vote locked in (tap the other to change it)' : you.role === 'audience' ? 'Audience vote' : 'Tap the funnier one'}</p>
+      <p className="hint">
+        {you.votedFor
+          ? `Vote locked in (tap ${pool ? 'another' : 'the other'} to change it)`
+          : you.role === 'audience'
+            ? 'Audience vote'
+            : pool
+              ? 'Tap your favourite'
+              : 'Tap the funnier one'}
+      </p>
+    </div>
+  );
+}
+
+/** Final round: hand out 3 votes, at most 2 on one answer, then lock them in. */
+function FinalVoting({ room, you }: { room: RoomState; you: YouView }) {
+  const g = room.game!;
+  const m = g.matchup!;
+  const total = g.votesPerVoter;
+  const [picks, setPicks] = useState<string[]>(you.votes);
+  const [error, setError] = useState('');
+  const locked = you.votes.length > 0 && you.votes.length === picks.length && you.votes.every((v, i) => v === picks[i]);
+  const count = (id: string) => picks.filter((p) => p === id).length;
+
+  const tap = (id: string) => {
+    setError('');
+    vibrate(20);
+    const n = count(id);
+    // Tap adds a vote; a third tap (or no votes left) takes this answer's votes back.
+    if (n >= FINAL_MAX_PER_ANSWER || (picks.length >= total && n > 0)) setPicks(picks.filter((p) => p !== id));
+    else if (picks.length < total) setPicks([...picks, id]);
+  };
+  const lock = () => {
+    socket.emit('player:votes', { answerIds: picks }, (r) => {
+      if (r.ok) vibrate([30, 40, 30]);
+      else setError(r.error);
+    });
+  };
+
+  return (
+    <div className="voting final">
+      <p className="prompt small">{m.prompt}</p>
+      <p className="hint">
+        {total - picks.length > 0 ? `${total - picks.length} vote${total - picks.length === 1 ? '' : 's'} left` : 'All votes placed'} · max{' '}
+        {FINAL_MAX_PER_ANSWER} per answer
+      </p>
+      {m.answers.map((a) => {
+        const n = count(a.id);
+        const own = a.id === you.ownAnswerId;
+        return (
+          <button key={a.id} disabled={own} className={`vote-btn vp ${own ? 'own' : ''} ${n ? 'picked' : ''}`} onClick={() => tap(a.id)}>
+            {a.text}
+            {own && <small> (yours)</small>}
+            {n > 0 && <span className="pips">{'●'.repeat(n)}</span>}
+          </button>
+        );
+      })}
+      {error && <p className="error">{error}</p>}
+      <button className="big" disabled={!picks.length || locked} onClick={lock}>
+        {locked ? 'Locked in ✓' : 'Lock in votes'}
+      </button>
     </div>
   );
 }

@@ -11,6 +11,8 @@ import {
   PlayerHotSeat,
   PlayerJoin,
   PlayerVote,
+  PlayerVotes,
+  HostControl,
   RoomSettings,
   cleanName,
   type ClientToServerEvents,
@@ -150,6 +152,26 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       if (room?.game && socket.data.kind === 'host') room.game.skip();
     });
 
+    socket.on('host:control', (raw) => {
+      const room = roomOf();
+      const p = HostControl.safeParse(raw);
+      const g = room?.game;
+      if (!g || socket.data.kind !== 'host' || !p.success) return;
+      switch (p.data.action) {
+        case 'endAfterRound':
+          return g.setEndAfterRound(true);
+        case 'cancelEndAfterRound':
+          return g.setEndAfterRound(false);
+        case 'skipToFinal':
+          return g.skipToFinal();
+        case 'endNow':
+          return g.endNow();
+        case 'anotherRound':
+        case 'toFinale':
+          return g.decide(p.data.action);
+      }
+    });
+
     socket.on('host:addBots', (raw) => {
       const room = roomOf();
       const p = HostAddBots.safeParse(raw);
@@ -186,6 +208,15 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       const p = PlayerVote.safeParse(raw);
       const me = room?.findBySocket(socket.id);
       if (room?.game && me && p.success) room.game.vote(me.id, p.data.answerId);
+    });
+
+    socket.on('player:votes', (raw, ack) => {
+      const room = roomOf();
+      const p = PlayerVotes.safeParse(raw);
+      const me = room?.findBySocket(socket.id);
+      if (!room?.game || !me || !p.success) return ack({ ok: false, error: 'Not now' });
+      const r = room.game.voteMany(me.id, p.data.answerIds);
+      ack(r.ok ? { ok: true, data: null } : r);
     });
 
     socket.on('player:join', (raw, ack) => {

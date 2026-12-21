@@ -1,6 +1,19 @@
-import { ANSWER_MAX, HOT_SEAT_MAX, type AnswerResult, type GamePhase, type GameView, type HotSeatKind, type HotSeatView, type RoomSettings, type YouView } from '@zinger/shared';
+import {
+  ANSWER_MAX,
+  FINAL_MAX_PER_ANSWER,
+  FINAL_VOTES,
+  HOT_SEAT_MAX,
+  type AnswerResult,
+  type GamePhase,
+  type GameView,
+  type HotSeatKind,
+  type HotSeatView,
+  type RoomSettings,
+  type RoundKind,
+  type YouView,
+} from '@zinger/shared';
 import { pairKey, pairPlayers, shuffle, type Rng } from './assign';
-import { roundMultiplier, scoreMatchup } from './scoring';
+import { BONUS_POINTS, FINAL_POINTS, roundMultiplier, scoreMatchup, scorePool } from './scoring';
 
 export interface Seat {
   id: string;
@@ -12,7 +25,7 @@ export interface Seat {
 
 /** Things worth saving, emitted as they happen (persistence listens). */
 export type GameRecord =
-  | { kind: 'round'; round: number; matchups: { key: string; idx: number; prompt: string; players: [string, string] }[] }
+  | { kind: 'round'; round: number; roundKind: RoundKind; matchups: { key: string; idx: number; prompt: string; players: string[] }[] }
   | { kind: 'answers'; round: number; answers: { key: string; playerId: string; text: string; isSafety: boolean }[] }
   | {
       kind: 'result';
@@ -27,18 +40,22 @@ export type GameRecord =
 interface MatchupSnapshot {
   id: string;
   prompt: string;
-  players: [string, string];
-  order: [string, string];
+  players: string[];
+  order: string[];
   answers: [string, Answer][];
-  votes: [string, string][];
-  audienceVotes: [string, string][];
+  /** v1 saved one target per voter; v2 saves a list. */
+  votes: [string, string | string[]][];
+  audienceVotes: [string, string | string[]][];
   results?: AnswerResult[];
 }
 
 export interface GameSnapshot {
-  v: 1;
+  v: 1 | 2;
   phase: GamePhase;
   round: number;
+  kind?: RoundKind;
+  mainRound?: number;
+  endAfterRound?: boolean;
   scores: [string, number][];
   roundGains: [string, number][];
   matchups: MatchupSnapshot[];
@@ -58,7 +75,7 @@ export interface GameDeps {
   /** Called on every phase change (after onChange), e.g. to save a snapshot. */
   onPhase?: () => void;
   record?: (r: GameRecord) => void;
-  prompts: { take: (n: number) => string[] };
+  prompts: { take: (n: number) => string[]; takeBackwards?: () => string };
   safetyAnswer: () => string;
   rng?: Rng;
   now?: () => number;
@@ -70,6 +87,8 @@ export const TIMINGS = {
   roundIntroMs: 4500,
   revealMs: 7500,
   scoresMs: 8000,
+  /** Bonus/final reveals show every answer, so they stay up longer. */
+  poolRevealMs: 11000,
   /** Small grace after the answer timer so last-second submits still land. */
   graceMs: 750,
 };
@@ -82,19 +101,26 @@ interface Answer {
 interface Matchup {
   id: string;
   prompt: string;
-  players: [string, string];
-  /** Display order of the two answers, as player ids. */
-  order: [string, string];
+  /** Two players in a main round; everyone in the bonus and final. */
+  players: string[];
+  /** Display order of the answers, as player ids. */
+  order: string[];
   answers: Map<string, Answer>;
-  /** voter id -> player id they voted for */
-  votes: Map<string, string>;
-  audienceVotes: Map<string, string>;
+  /** voter id -> player ids they voted for (one, or up to 3 in the final) */
+  votes: Map<string, string[]>;
+  audienceVotes: Map<string, string[]>;
   results?: AnswerResult[];
 }
+
+const asList = (v: string | string[]) => (Array.isArray(v) ? v : [v]);
 
 export class Game {
   phase: GamePhase = 'roundIntro';
   round = 0;
+  kind: RoundKind = 'main';
+  /** Main rounds started so far. */
+  mainRound = 0;
+  private endAfterRound = false;
   readonly scores = new Map<string, number>();
   private roundGains = new Map<string, number>();
   private matchups: Matchup[] = [];
@@ -157,7 +183,8 @@ export class Game {
   release(token: number, tailMs?: number) {
     if (!this.held || token !== this.holdToken || this.stopped) return;
     this.clearHold();
-    const ms = this.allVoted() ? 1200 : (tailMs ?? this.pendingMs);
+    // A phase that waits on the host (Unlimited choice, game over) stays untimed after the MC is done.
+    const ms = this.pendingMs === null ? null : this.allVoted() ? 1200 : (tailMs ?? this.pendingMs);
     if (ms !== null) {
       this.deadline = this.now() + ms;
       this.timer = setTimeout(() => this.advance(), ms);
@@ -234,10 +261,77 @@ export class Game {
     return this.matchIdx;
   }
 
-  /** Host "skip": end the current phase now. */
+  /** Host "skip": end the current phase now. Does nothing while the host has a choice to make. */
   skip() {
-    if (this.phase === 'gameOver') return;
+    if (this.phase === 'gameOver' || this.awaitingHost) return;
     this.advance();
+  }
+
+  // ---------- host controls: clean exits and Unlimited mode ----------
+
+  /** Finish the round being played, then go to the final (skipping the bonus). */
+  setEndAfterRound(on: boolean) {
+    if (this.phase === 'gameOver' || this.kind === 'final') return;
+    const choosing = this.awaitingHost;
+    this.endAfterRound = on;
+    if (on && choosing) return this.afterScores();
+    this.deps.onChange();
+  }
+
+  /** Drop the rest of this round and go straight to the final. */
+  skipToFinal() {
+    if (this.phase === 'gameOver' || this.kind === 'final') return;
+    this.endAfterRound = false;
+    if (this.settings.finalRound) this.startPool('final');
+    else this.finish();
+  }
+
+  /** Stop here: everything so far is saved and the game ends. */
+  endNow() {
+    if (this.phase === 'gameOver') return;
+    this.finish();
+  }
+
+  /** Unlimited mode, scores screen: play another main round, or head to the finale. */
+  decide(choice: 'anotherRound' | 'toFinale') {
+    if (!this.awaitingHost) return;
+    if (choice === 'anotherRound') this.startRound();
+    else this.afterMain();
+  }
+
+  get awaitingHost() {
+    return (
+      this.phase === 'scores' && this.kind === 'main' && this.settings.mainRounds === 'unlimited' && !this.endAfterRound
+    );
+  }
+
+  private finish() {
+    this.endAfterRound = false;
+    this.deps.record?.({ kind: 'gameOver', scores: Object.fromEntries(this.scores) });
+    this.enter('gameOver', null);
+  }
+
+  /** The main rounds are done: bonus, then final, then the end (each if switched on). */
+  private afterMain() {
+    if (this.settings.bonusRound) return this.startPool('bonus');
+    return this.toFinal();
+  }
+
+  private toFinal() {
+    if (this.settings.finalRound) return this.startPool('final');
+    return this.finish();
+  }
+
+  private afterScores() {
+    if (this.kind === 'bonus') return this.toFinal();
+    if (this.kind === 'final') return this.finish();
+    if (this.endAfterRound) {
+      this.endAfterRound = false;
+      return this.toFinal();
+    }
+    const total = this.settings.mainRounds;
+    if (total !== 'unlimited' && this.mainRound >= total) return this.afterMain();
+    return this.startRound();
   }
 
   private players(): Seat[] {
@@ -250,6 +344,8 @@ export class Game {
 
   private startRound() {
     this.round += 1;
+    this.mainRound += 1;
+    this.kind = 'main';
     this.roundGains = new Map();
     const ids = this.players().map((p) => p.id);
     for (const id of ids) if (!this.scores.has(id)) this.scores.set(id, 0);
@@ -261,19 +357,60 @@ export class Game {
         id: `r${this.round}m${i}`,
         prompt: prompts[i],
         players,
-        order: shuffle(players, this.rng) as [string, string],
+        order: shuffle(players, this.rng),
         answers: new Map(),
         votes: new Map(),
         audienceVotes: new Map(),
       };
     });
     this.matchIdx = -1;
+    this.recordRound();
+    this.enter('roundIntro', TIMINGS.roundIntroMs);
+  }
+
+  /** Bonus or final: everyone answers one prompt, then votes across all the answers. */
+  private startPool(kind: 'bonus' | 'final') {
+    this.round += 1;
+    this.kind = kind;
+    this.roundGains = new Map();
+    const ids = this.players().map((p) => p.id);
+    for (const id of ids) if (!this.scores.has(id)) this.scores.set(id, 0);
+    const prompt =
+      kind === 'bonus' && this.deps.prompts.takeBackwards ? this.deps.prompts.takeBackwards() : this.deps.prompts.take(1)[0];
+    this.matchups = [
+      {
+        id: `r${this.round}${kind}`,
+        prompt,
+        players: ids,
+        order: shuffle(ids, this.rng),
+        answers: new Map(),
+        votes: new Map(),
+        audienceVotes: new Map(),
+      },
+    ];
+    this.matchIdx = -1;
+    this.recordRound();
+    this.enter('roundIntro', TIMINGS.roundIntroMs);
+  }
+
+  private recordRound() {
     this.deps.record?.({
       kind: 'round',
       round: this.round,
+      roundKind: this.kind,
       matchups: this.matchups.map((m, idx) => ({ key: m.id, idx, prompt: m.prompt, players: m.players })),
     });
-    this.enter('roundIntro', TIMINGS.roundIntroMs);
+  }
+
+  private get multiplier() {
+    return this.kind === 'main' ? roundMultiplier(this.mainRound) : 1;
+  }
+
+  private voteMs() {
+    const base = this.settings.voteSeconds * 1000;
+    if (this.kind === 'main') return base;
+    const n = this.matchups[0]?.order.length ?? 0;
+    return base + n * (this.kind === 'final' ? 3000 : 2000);
   }
 
   private enter(phase: GamePhase, ms: number | null) {
@@ -300,15 +437,14 @@ export class Game {
         return this.nextMatchup();
       case 'voting':
         this.tally();
-        return this.enter('reveal', TIMINGS.revealMs);
+        return this.enter('reveal', this.kind === 'main' ? TIMINGS.revealMs : TIMINGS.poolRevealMs);
       case 'reveal':
+        // The final's reveal leads straight to the winner.
+        if (this.kind === 'final') return this.finish();
         return this.nextMatchup();
       case 'scores':
-        if (this.totalRounds !== 'unlimited' && this.round >= this.totalRounds) {
-          this.deps.record?.({ kind: 'gameOver', scores: Object.fromEntries(this.scores) });
-          return this.enter('gameOver', null);
-        }
-        return this.startRound();
+        // Unlimited mode: the host chooses (decide); a stray skip or timer means "another round".
+        return this.afterScores();
       case 'gameOver':
         return;
     }
@@ -316,8 +452,11 @@ export class Game {
 
   private nextMatchup() {
     this.matchIdx += 1;
-    if (this.matchIdx >= this.matchups.length) return this.enter('scores', TIMINGS.scoresMs);
-    this.enter('voting', this.settings.voteSeconds * 1000);
+    if (this.matchIdx >= this.matchups.length) {
+      this.phase = 'scores'; // so awaitingHost reads the phase being entered
+      return this.enter('scores', this.awaitingHost ? null : TIMINGS.scoresMs);
+    }
+    this.enter('voting', this.voteMs());
   }
 
   private clearTimer() {
@@ -363,30 +502,50 @@ export class Game {
     return this.matchups[this.matchIdx];
   }
 
-  /** Seated players not in the matchup who can still act (online or bots). */
+  /** Seated players who can still act (online or bots) and may vote here. */
   private eligibleVoters(m: Matchup): Seat[] {
-    return this.players().filter((s) => !m.players.includes(s.id) && (s.online || s.isBot));
+    return this.players().filter((s) => (this.kind !== 'main' || !m.players.includes(s.id)) && (s.online || s.isBot));
   }
 
   canVote(seatId: string): boolean {
     const m = this.current();
     if (this.phase !== 'voting' || !m) return false;
-    if (m.players.includes(seatId)) return false;
+    if (this.kind === 'main' && m.players.includes(seatId)) return false;
     return this.deps.seats().some((s) => s.id === seatId);
   }
 
-  vote(seatId: string, answerId: string) {
-    const m = this.current();
-    if (!m || !this.canVote(seatId)) return;
+  get votesPerVoter() {
+    return this.kind === 'final' ? FINAL_VOTES : 1;
+  }
+
+  private targetOf(m: Matchup, answerId: string): string | null {
     const idx = m.order.findIndex((_, i) => `${m.id}a${i}` === answerId);
-    if (idx < 0) return;
+    return idx < 0 ? null : m.order[idx];
+  }
+
+  /** One vote (main and bonus). Voting again changes it. In the final it counts as a single vote. */
+  vote(seatId: string, answerId: string) {
+    this.voteMany(seatId, [answerId]);
+  }
+
+  /** The final: a voter's whole set of votes (up to 3, at most 2 on one answer, never their own). */
+  voteMany(seatId: string, answerIds: string[]): { ok: true } | { ok: false; error: string } {
+    const m = this.current();
+    if (!m || !this.canVote(seatId)) return { ok: false, error: 'Voting is closed' };
+    const targets = answerIds.map((a) => this.targetOf(m, a));
+    if (!targets.length || targets.some((t) => t === null)) return { ok: false, error: 'Unknown answer' };
+    if (targets.includes(seatId)) return { ok: false, error: "You can't vote for yourself" };
+    if (targets.length > this.votesPerVoter) return { ok: false, error: `Only ${this.votesPerVoter} vote(s)` };
+    const per = new Map<string, number>();
+    for (const t of targets as string[]) per.set(t, (per.get(t) ?? 0) + 1);
+    if (this.kind === 'final' && [...per.values()].some((n) => n > FINAL_MAX_PER_ANSWER))
+      return { ok: false, error: `At most ${FINAL_MAX_PER_ANSWER} votes on one answer` };
     const seat = this.deps.seats().find((s) => s.id === seatId)!;
-    const target = m.order[idx];
-    if (seat.role === 'audience') m.audienceVotes.set(seatId, target);
-    else m.votes.set(seatId, target);
+    (seat.role === 'audience' ? m.audienceVotes : m.votes).set(seatId, targets as string[]);
     // While the MC is reading, keep collecting votes; voting closes once they finish.
     if (this.allVoted() && !this.held) this.advance();
     else this.deps.onChange();
+    return { ok: true };
   }
 
   private allVoted() {
@@ -399,16 +558,24 @@ export class Game {
   private tally() {
     const m = this.current();
     if (!m) return;
-    const count = (map: Map<string, string>, p: string) => [...map.values()].filter((t) => t === p).length;
-    const [a, b] = m.order;
-    const side = (p: string) => ({ votes: count(m.votes, p), audience: count(m.audienceVotes, p), isSafety: m.answers.get(p)!.isSafety });
-    const sa = side(a);
-    const sb = side(b);
-    const [ra, rb] = scoreMatchup(sa, sb, roundMultiplier(this.round));
-    m.results = [
-      { answerId: `${m.id}a0`, playerId: a, votes: sa.votes, audienceVotes: sa.audience, isSafety: sa.isSafety, ...ra },
-      { answerId: `${m.id}a1`, playerId: b, votes: sb.votes, audienceVotes: sb.audience, isSafety: sb.isSafety, ...rb },
-    ];
+    const count = (map: Map<string, string[]>, p: string) => [...map.values()].flat().filter((t) => t === p).length;
+    const sides = m.order.map((p) => ({
+      votes: count(m.votes, p),
+      audience: count(m.audienceVotes, p),
+      isSafety: m.answers.get(p)?.isSafety ?? true,
+    }));
+    const scored =
+      this.kind === 'main'
+        ? scoreMatchup(sides[0], sides[1], this.multiplier)
+        : scorePool(sides, this.kind === 'final' ? FINAL_POINTS : BONUS_POINTS, this.votesPerVoter);
+    m.results = m.order.map((p, i) => ({
+      answerId: `${m.id}a${i}`,
+      playerId: p,
+      votes: sides[i].votes,
+      audienceVotes: sides[i].audience,
+      isSafety: sides[i].isSafety,
+      ...scored[i],
+    }));
     for (const r of m.results) {
       this.scores.set(r.playerId, (this.scores.get(r.playerId) ?? 0) + r.points);
       this.roundGains.set(r.playerId, (this.roundGains.get(r.playerId) ?? 0) + r.points);
@@ -418,8 +585,8 @@ export class Game {
       round: this.round,
       key: m.id,
       votes: [
-        ...[...m.votes].map(([voterId, targetId]) => ({ voterId, targetId, isAudience: false })),
-        ...[...m.audienceVotes].map(([voterId, targetId]) => ({ voterId, targetId, isAudience: true })),
+        ...[...m.votes].flatMap(([voterId, ts]) => ts.map((targetId) => ({ voterId, targetId, isAudience: false }))),
+        ...[...m.audienceVotes].flatMap(([voterId, ts]) => ts.map((targetId) => ({ voterId, targetId, isAudience: true }))),
       ],
       results: m.results,
       totals: Object.fromEntries(this.scores),
@@ -430,9 +597,12 @@ export class Game {
 
   toSnapshot(): GameSnapshot {
     return {
-      v: 1,
+      v: 2,
       phase: this.phase,
       round: this.round,
+      kind: this.kind,
+      mainRound: this.mainRound,
+      endAfterRound: this.endAfterRound,
       scores: [...this.scores],
       roundGains: [...this.roundGains],
       matchups: this.matchups.map((m) => ({
@@ -455,17 +625,26 @@ export class Game {
   static restore(settings: RoomSettings, deps: GameDeps, snap: GameSnapshot): Game {
     const g = new Game(settings, deps);
     g.round = snap.round;
+    g.kind = snap.kind ?? 'main';
+    g.mainRound = snap.mainRound ?? snap.round;
+    g.endAfterRound = snap.endAfterRound ?? false;
     snap.scores.forEach(([k, v]) => g.scores.set(k, v));
     g.roundGains = new Map(snap.roundGains);
     g.matchups = snap.matchups.map((m) => ({
       ...m,
       answers: new Map(m.answers),
-      votes: new Map(m.votes),
-      audienceVotes: new Map(m.audienceVotes),
+      votes: new Map(m.votes.map(([k, v]) => [k, asList(v)])),
+      audienceVotes: new Map(m.audienceVotes.map(([k, v]) => [k, asList(v)])),
     }));
     g.matchIdx = snap.matchIdx;
     g.pastPairs = new Set(snap.pastPairs);
-    const ms = snap.remainingMs === null ? null : Math.max(snap.remainingMs, RESUME_MIN_MS[snap.phase] ?? 2000);
+    g.phase = snap.phase;
+    const ms =
+      snap.remainingMs === null
+        ? g.awaitingHost || snap.phase === 'gameOver'
+          ? null
+          : (RESUME_MIN_MS[snap.phase] ?? 2000) // was mid-hold when saved
+        : Math.max(snap.remainingMs, RESUME_MIN_MS[snap.phase] ?? 2000);
     g.enter(snap.phase, ms);
     return g;
   }
@@ -480,12 +659,17 @@ export class Game {
     return {
       phase: this.phase,
       round: this.round,
+      roundKind: this.kind,
+      mainRound: this.mainRound,
       totalRounds: this.totalRounds,
-      multiplier: roundMultiplier(this.round),
+      awaitingHost: this.awaitingHost,
+      endAfterRound: this.endAfterRound,
+      votesPerVoter: this.votesPerVoter,
+      multiplier: this.multiplier,
       deadline: this.deadline,
       serverNow: this.now(),
       submitted,
-      answersNeeded: 2,
+      answersNeeded: this.kind === 'main' ? 2 : 1,
       matchup: showMatchup
         ? {
             index: this.matchIdx,
@@ -507,11 +691,14 @@ export class Game {
   youView(seat: Seat): YouView {
     const m = this.current();
     const voting = this.phase === 'voting' && m;
-    let votedFor: string | null = null;
+    let votes: string[] = [];
+    let ownAnswerId: string | null = null;
     if (voting) {
-      const target = m.votes.get(seat.id) ?? m.audienceVotes.get(seat.id);
-      if (target) votedFor = `${m.id}a${m.order.indexOf(target)}`;
+      const ts = m.votes.get(seat.id) ?? m.audienceVotes.get(seat.id) ?? [];
+      votes = ts.map((t) => `${m.id}a${m.order.indexOf(t)}`);
+      if (this.kind !== 'main' && m.order.includes(seat.id)) ownAnswerId = `${m.id}a${m.order.indexOf(seat.id)}`;
     }
+    const votedFor = votes[0] ?? null;
     return {
       playerId: seat.id,
       role: seat.role,
@@ -521,7 +708,9 @@ export class Game {
           : [],
       canVote: this.canVote(seat.id),
       votedFor,
-      inMatchup: !!(voting && m.players.includes(seat.id)),
+      votes,
+      ownAnswerId,
+      inMatchup: !!(voting && this.kind === 'main' && m.players.includes(seat.id)),
       hotSeat:
         this.hotSeat && this.hotSeat.playerId === seat.id && !this.hotSeat.answered
           ? { kind: this.hotSeat.kind, question: this.hotSeat.question, deadline: this.hotSeat.deadline }

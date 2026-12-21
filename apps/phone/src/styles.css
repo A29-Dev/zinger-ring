@@ -69,3 +69,11 @@ button.big:active:not(:disabled) { transform: translate(3px, 3px); box-shadow: 1
 .vote-btn.faded { opacity: 0.45; }
 .vote-btn:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--ink); }
 .mc-talking { margin: 0; text-align: center; font-family: var(--mono); font-weight: 700; font-size: 15px; opacity: .8; }
+
+/* bonus + final: every answer as a list */
+.vote-btn.vp { background: var(--lilac, #b9a6ff); color: var(--ink); min-height: 64px; font-size: 19px; padding: 12px; text-align: left; position: relative; }
+.vote-btn.own { opacity: 0.4; box-shadow: none; }
+.vote-btn small { font-family: var(--mono, monospace); font-size: 13px; }
+.voting.final .vote-btn.picked { background: var(--yellow); }
+.pips { position: absolute; right: 10px; top: 6px; color: var(--pink, #ff5fa2); font-size: 18px; letter-spacing: 2px; }
+.voting { overflow-y: auto; }

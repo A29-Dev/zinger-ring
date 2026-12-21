@@ -15,6 +15,8 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
     voteSeconds: 20,
     events: true,
     narrator: true,
+    bonusRound: true,
+    finalRound: true,
     ...JSON.parse(localStorage.getItem(SAVED) ?? '{}'),
   }));
   const set = <K extends keyof RoomSettings>(k: K, v: RoomSettings[K]) => {
@@ -37,6 +39,12 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
               <button key={n} className={s.mainRounds === n ? 'on' : ''} onClick={() => set('mainRounds', n)}>{n}</button>
             ))}
             <button className={s.mainRounds === 'unlimited' ? 'on' : ''} onClick={() => set('mainRounds', 'unlimited')}>∞</button>
+          </div>
+        </Row>
+        <Row label={<>Extra rounds<small>Backwards bonus, then the final</small></>}>
+          <div className="seg">
+            <button className={s.bonusRound ? 'on' : ''} onClick={() => set('bonusRound', !s.bonusRound)}>Bonus</button>
+            <button className={s.finalRound ? 'on' : ''} onClick={() => set('finalRound', !s.finalRound)}>Final</button>
           </div>
         </Row>
         <Row label="Content">

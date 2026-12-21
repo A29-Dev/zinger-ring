@@ -14,7 +14,7 @@ interface MemGame {
   updatedAt: number;
   finishedAt: number | null;
   players: Map<string, PlayerRow & { score: number | null; rank: number | null }>;
-  matchups: Map<string, { round: number; prompt: string; players: [string, string] }>;
+  matchups: Map<string, { round: number; prompt: string; players: string[] }>;
   answers: { key: string; playerId: string; text: string; isSafety: boolean }[];
   votes: { key: string; voterId: string; targetId: string; isAudience: boolean }[];
   scoreEvents: { playerId: string; key: string | null; points: number }[];
@@ -58,7 +58,7 @@ export class MemoryStore implements Store {
     const g = this.g(id);
     for (const p of players) g.players.set(p.id, { ...p, score: g.players.get(p.id)?.score ?? null, rank: g.players.get(p.id)?.rank ?? null });
   }
-  async insertMatchups(id: string, round: number, rows: { key: string; idx: number; prompt: string; players: [string, string] }[]) {
+  async insertMatchups(id: string, round: number, rows: { key: string; idx: number; prompt: string; players: string[]; kind?: string }[]) {
     for (const r of rows) this.g(id).matchups.set(r.key, { round, prompt: r.prompt, players: r.players });
   }
   async insertAnswers(id: string, rows: { key: string; playerId: string; text: string; isSafety: boolean }[]) {

@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import type { GameView, PublicPlayer, RoomState } from '@zinger/shared';
+import { useEffect, useRef, useState } from 'react';
+import type { GameView, HostControlAction, PublicPlayer, RoomState } from '@zinger/shared';
 import { AvatarIcon } from '../components/Avatar';
 import { PixelCursor } from '../components/Desktop';
 import { HostTimer } from '../components/Timer';
@@ -7,10 +7,11 @@ import { Win } from '../components/Win';
 import { audio } from '../audio';
 import { cursorClick, playReveal, playVoteBar, rowsIn, slideInCards, titleSlam, winPop, winsCascade } from '../motion';
 
-type Props = { room: RoomState; offset: number; onSkip: () => void; onNewRoom: () => void };
+type Props = { room: RoomState; offset: number; onSkip: () => void; onControl: (a: HostControlAction) => void; onNewRoom: () => void };
 
-export function GameStage({ room, offset, onSkip, onNewRoom }: Props) {
-  const g = room.game!;
+export function GameStage({ room, offset, onSkip, onControl, onNewRoom }: Props) {
+  // An older server sends no round kind: treat it as a main round.
+  const g: GameView = { ...room.game!, roundKind: room.game!.roundKind ?? 'main', mainRound: room.game!.mainRound ?? room.game!.round };
   const byId = new Map(room.players.map((p) => [p.id, p]));
   const key = `${g.phase}-${g.round}-${g.matchup?.index ?? ''}`;
 
@@ -24,17 +25,26 @@ export function GameStage({ room, offset, onSkip, onNewRoom }: Props) {
       break;
     case 'voting':
     case 'reveal':
-      screen = <Matchup g={g} byId={byId} />;
+      screen = g.roundKind === 'main' ? <Matchup g={g} byId={byId} /> : <PoolMatchup g={g} byId={byId} />;
       break;
     case 'scores':
-      screen = <Scores g={g} byId={byId} title={`scores_round_${g.round}.xls`} />;
+      screen = (
+        <>
+          <Scores g={g} byId={byId} title={g.roundKind === 'bonus' ? 'scores_bonus.xls' : `scores_round_${g.mainRound}.xls`} />
+          {g.awaitingHost && <ContinueDialog onControl={onControl} round={g.mainRound} />}
+        </>
+      );
       break;
     case 'gameOver':
       screen = <GameOver g={g} byId={byId} onNewRoom={onNewRoom} />;
       break;
   }
 
-  const total = g.phase === 'writing' ? room.settings.answerSeconds : room.settings.voteSeconds;
+  const answers = g.matchup?.answers.length ?? 0;
+  const total =
+    g.phase === 'writing'
+      ? room.settings.answerSeconds
+      : room.settings.voteSeconds + (g.roundKind === 'main' ? 0 : answers * (g.roundKind === 'final' ? 3 : 2));
   return (
     <div className="game-stage">
       <Win title="room" color="ink" className="corner-code">
@@ -44,13 +54,8 @@ export function GameStage({ room, offset, onSkip, onNewRoom }: Props) {
       <div key={key} className="screen-wrap">
         {screen}
       </div>
-      {g.phase !== 'gameOver' && (
-        <div className="host-controls">
-          <button className="ghost" onClick={onSkip}>
-            Skip ▸
-          </button>
-        </div>
-      )}
+      {g.endAfterRound && <div className="wrap-badge">⏏ Wrapping up after this round</div>}
+      {g.phase !== 'gameOver' && <HostMenu g={g} onSkip={onSkip} onControl={onControl} />}
     </div>
   );
 }
@@ -62,13 +67,24 @@ function RoundIntro({ g }: { g: GameView }) {
     if (win.current) winPop(win.current);
     if (ref.current) titleSlam(ref.current);
   }, []);
+  const [file, title, sub, color] =
+    g.roundKind === 'bonus'
+      ? (['backwards.exe', 'Backwards!', 'Here’s the answer. You write the question.', 'blue'] as const)
+      : g.roundKind === 'final'
+        ? (['FINAL_ROUND.exe', 'The Final', 'One prompt. Three votes each. Huge points.', 'orange'] as const)
+        : ([
+            `round_${g.mainRound}.exe`,
+            `Round ${g.mainRound}`,
+            g.multiplier > 1 ? `Every point is worth ×${g.multiplier}` : 'Two prompts each. Make them laugh.',
+            'pink',
+          ] as const);
   return (
     <div className="center-col">
-      <Win ref={win} title={`round_${g.round}.exe`} color="pink" className="intro-win">
+      <Win ref={win} title={file} color={color} className="intro-win">
         <div ref={ref} className="big-title">
-          Round {g.round}
+          {title}
         </div>
-        <div className="sub-title">{g.multiplier > 1 ? `Every point is worth ×${g.multiplier}` : 'Two prompts each. Make them laugh.'}</div>
+        <div className="sub-title">{sub}</div>
       </Win>
     </div>
   );
@@ -81,7 +97,13 @@ function Writing({ g, players }: { g: GameView; players: PublicPlayer[] }) {
   }, []);
   return (
     <div className="center-col">
-      <div className="headline">Answer the prompts on your phone!</div>
+      <div className="headline">
+        {g.roundKind === 'bonus'
+          ? 'Write the question on your phone!'
+          : g.roundKind === 'final'
+            ? 'Final answers on your phone!'
+            : 'Answer the prompts on your phone!'}
+      </div>
       <div ref={grid} className="writing-grid">
         {players.map((p) => {
           const n = g.submitted[p.id] ?? 0;
@@ -179,6 +201,141 @@ function Matchup({ g, byId }: { g: GameView; byId: Map<string, PublicPlayer> }) 
       <div ref={cursor} className="win-cursor">
         <PixelCursor />
       </div>
+    </div>
+  );
+}
+
+const LETTERS = 'ABCDEFGHIJ';
+
+/** Bonus and final: every player's answer on screen at once. */
+function PoolMatchup({ g, byId }: { g: GameView; byId: Map<string, PublicPlayer> }) {
+  const m = g.matchup!;
+  const grid = useRef<HTMLDivElement>(null);
+  const prompt = useRef<HTMLDivElement>(null);
+  const reveal = g.phase === 'reveal' && m.results;
+  useEffect(() => {
+    if (!grid.current) return;
+    const els = grid.current.querySelectorAll('.pool-card');
+    if (!reveal) {
+      if (prompt.current) winPop(prompt.current);
+      winsCascade(els);
+      return;
+    }
+    audio.sfx('ui_coin', 0.6);
+    playReveal([...grid.current.querySelectorAll('.author')], grid.current.querySelector('.pool-card.top'));
+  }, [reveal]);
+  const bonus = g.roundKind === 'bonus';
+  // On reveal, best first.
+  const order = reveal
+    ? [...m.answers].sort((a, b) => (m.results!.find((r) => r.answerId === b.id)?.points ?? 0) - (m.results!.find((r) => r.answerId === a.id)?.points ?? 0))
+    : m.answers;
+  return (
+    <div className="matchup pool">
+      <Win ref={prompt} title={bonus ? 'the_answer.txt — what was the question?' : 'final_prompt.txt'} color={bonus ? 'blue' : 'orange'} className="prompt-win">
+        {bonus ? <>A: “{m.prompt}”</> : m.prompt}
+      </Win>
+      <div ref={grid} className={`pool-grid n${Math.min(m.answers.length, 10)}`}>
+        {order.map((a) => {
+          const i = m.answers.indexOf(a);
+          const r = reveal ? m.results!.find((x) => x.answerId === a.id) : undefined;
+          const author = r ? byId.get(r.playerId) : undefined;
+          const votes = r ? r.votes + r.audienceVotes : 0;
+          return (
+            <Win key={a.id} title={`${bonus ? 'question' : 'answer'}_${LETTERS[i]}.txt`} color="lilac" className={`pool-card ${r?.sweep ? 'top' : ''}`}>
+              <div className="pool-text">
+                {bonus ? 'Q: ' : ''}
+                {a.text}
+              </div>
+              {r && (
+                <div className="author">
+                  {author && <AvatarIcon avatar={author.avatar} size={44} />}
+                  <span>{author?.name ?? 'Someone who left'}</span>
+                  <span className="pool-votes">
+                    {votes} vote{votes === 1 ? '' : 's'}
+                  </span>
+                  <span className="pts">+{r.points.toLocaleString()}</span>
+                  {r.sweep && <span className="tag sweep">BEST!</span>}
+                </div>
+              )}
+            </Win>
+          );
+        })}
+      </div>
+      {!reveal && (
+        <div className="votes-in">
+          {m.votesIn} / {m.votersExpected} voted · {g.votesPerVoter > 1 ? `${g.votesPerVoter} votes each, ` : ''}vote on your phone
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Unlimited mode: after each round the host picks what happens next. */
+function ContinueDialog({ onControl, round }: { onControl: (a: HostControlAction) => void; round: number }) {
+  const win = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (win.current) winPop(win.current);
+    audio.sfx('ui_window_open');
+  }, []);
+  return (
+    <Win ref={win} title="continue.exe — Question" color="yellow" className="continue-dialog">
+      <div className="dialog-row">
+        <div className="dialog-icon">?</div>
+        <div>
+          <div className="dialog-title">That was round {round}. Keep going?</div>
+          <div className="dialog-sub">Another main round, or wrap it up with the grand finale.</div>
+        </div>
+      </div>
+      <div className="dialog-buttons">
+        <button className="primary" onClick={() => onControl('anotherRound')}>
+          Another round
+        </button>
+        <button onClick={() => onControl('toFinale')}>Grand finale</button>
+      </div>
+    </Win>
+  );
+}
+
+/** The host's way out: skip a phase, or end the game cleanly. */
+function HostMenu({ g, onSkip, onControl }: { g: GameView; onSkip: () => void; onControl: (a: HostControlAction) => void }) {
+  const [open, setOpen] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const act = (a: HostControlAction) => {
+    audio.sfx('ui_click');
+    onControl(a);
+    setOpen(false);
+    setConfirmEnd(false);
+  };
+  const inFinal = g.roundKind === 'final';
+  return (
+    <div className="host-controls">
+      {open && (
+        <Win title="game_menu" color="ink" className="host-menu">
+          {!inFinal && (
+            <button onClick={() => act(g.endAfterRound ? 'cancelEndAfterRound' : 'endAfterRound')}>
+              {g.endAfterRound ? '✓ Ending after this round (undo)' : 'End after this round'}
+            </button>
+          )}
+          {!inFinal && <button onClick={() => act('skipToFinal')}>Skip to final</button>}
+          <button className={confirmEnd ? 'danger' : ''} onClick={() => (confirmEnd ? act('endNow') : setConfirmEnd(true))}>
+            {confirmEnd ? 'Really end now?' : 'End now'}
+          </button>
+        </Win>
+      )}
+      <button
+        className="ghost"
+        onClick={() => {
+          setOpen((o) => !o);
+          setConfirmEnd(false);
+        }}
+      >
+        Menu
+      </button>
+      {!g.awaitingHost && (
+        <button className="ghost" onClick={onSkip}>
+          Skip ▸
+        </button>
+      )}
     </div>
   );
 }

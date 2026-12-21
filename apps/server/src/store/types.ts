@@ -48,7 +48,7 @@ export interface Store {
   createGame(g: { id: string; roomCode: string; settings: RoomSettings; seed: number }): Promise<void>;
   saveSnapshot(gameId: string, s: { phase: string; round: number; snapshot: RoomSnapshot }): Promise<void>;
   upsertPlayers(gameId: string, players: PlayerRow[]): Promise<void>;
-  insertMatchups(gameId: string, round: number, rows: { key: string; idx: number; prompt: string; players: [string, string] }[]): Promise<void>;
+  insertMatchups(gameId: string, round: number, rows: { key: string; idx: number; prompt: string; players: string[]; kind?: string }[]): Promise<void>;
   insertAnswers(gameId: string, rows: { key: string; playerId: string; text: string; isSafety: boolean }[]): Promise<void>;
   insertVotes(gameId: string, key: string, rows: { voterId: string; targetId: string; isAudience: boolean }[]): Promise<void>;
   insertScoreEvents(

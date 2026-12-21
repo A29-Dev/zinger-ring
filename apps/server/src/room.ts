@@ -120,7 +120,7 @@ export class Room {
   private onRecord(r: GameRecord) {
     switch (r.kind) {
       case 'round':
-        return this.write('matchups', (st, id) => st.insertMatchups(id, r.round, r.matchups));
+        return this.write('matchups', (st, id) => st.insertMatchups(id, r.round, r.matchups.map((m) => ({ ...m, kind: r.roundKind }))));
       case 'answers':
         return this.write('answers', (st, id) => st.insertAnswers(id, r.answers));
       case 'result':

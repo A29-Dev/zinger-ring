@@ -96,7 +96,10 @@ export function App() {
           </Win>
         )}
         {room?.game ? (
-          <GameStage room={room} offset={offset} onSkip={() => sock.current?.emit('host:skip')} onNewRoom={leaveRoom} />
+          <GameStage room={room} offset={offset} onSkip={() => sock.current?.emit('host:skip')}
+            onControl={(action) => sock.current?.emit('host:control', { action })}
+            onNewRoom={leaveRoom}
+          />
         ) : room ? (
           <Lobby
             room={room}

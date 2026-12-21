@@ -16,7 +16,7 @@ export interface DirectorDeps {
 }
 
 /** How long the MC may keep the floor in each moment before the game moves on regardless. */
-const CAPS = { roundIntro: 25_000, voting: 25_000, reveal: 60_000, scores: 75_000 };
+const CAPS = { roundIntro: 25_000, voting: 25_000, poolVoting: 50_000, reveal: 60_000, scores: 75_000 };
 const HOT_SEAT_MS = 20_000;
 /** An improv scene follows the third answer of every four. */
 const IMPROV_EVERY = 4;
@@ -101,14 +101,16 @@ export class Director {
     opening.push({ type: 'baked', name: 'stinger_round' });
     void this.play(ep, opening, 'open');
     const total = this.deps.settings().mainRounds;
-    const out = await this.writer.write(Line, {
-      ...this.style(true),
-      context: this.context(g),
-      task: `Announce round ${g.round}${total === 'unlimited' ? '' : ` of ${total}`} (points x${Math.min(g.round, 3)}). ${
-        g.round === 1 ? 'Tease the players by name before anyone has scored.' : 'Needle whoever is losing and warn whoever is winning.'
-      } Then tell them their prompts are on their phones.`,
-    });
-    const line = out?.line ?? fallback('roundIntro', { round: g.round });
+    const task =
+      g.kind === 'bonus'
+        ? 'Announce the BONUS round, called Backwards: everyone gets the same ANSWER on their phone and has to write the question that leads to it. Then everyone votes for their favourite question. Explain it in two quick, funny sentences.'
+        : g.kind === 'final'
+          ? 'Announce the FINAL round: everyone answers the same prompt, then each player hands out three votes (no more than two on one answer, never their own). It is worth huge points and anyone can still win. Build the drama, needle the leader, and give the person in last place false hope.'
+          : `Announce round ${g.mainRound}${total === 'unlimited' ? '' : ` of ${total}`} (points x${Math.min(g.mainRound, 3)}). ${
+              g.mainRound === 1 ? 'Tease the players by name before anyone has scored.' : 'Needle whoever is losing and warn whoever is winning.'
+            } Then tell them their prompts are on their phones.`;
+    const out = await this.writer.write(Line, { ...this.style(true), context: this.context(g), task });
+    const line = out?.line ?? fallback(g.kind === 'main' ? 'roundIntro' : g.kind, { round: g.mainRound });
     const item = await this.say(line, TTS_RICH, 2);
     if (item) await this.play(ep, [item], 'roundIntro');
     if (ep === this.epoch) g.release(token, 600);
@@ -118,11 +120,12 @@ export class Director {
     const m = g.matchupDetail();
     if (!m) return;
     if (m.index === 0) this.prepareRound(g);
-    const token = g.hold(CAPS.voting);
+    const token = g.hold(g.kind === 'main' ? CAPS.voting : CAPS.poolVoting);
     const read = await withTimeout(this.reads.get(m.id) ?? Promise.resolve(null), 8000);
     const items: CueItem[] = [{ type: 'baked', name: 'ui_whoosh' }];
     if (read) items.push(read);
     if (m.index === 0 && g.round === 1) items.push({ type: 'baked', name: 'vo_vote' });
+    if (g.kind === 'final') items.push({ type: 'baked', name: 'stinger_round' });
     await this.play(ep, items, 'read');
     if (ep === this.epoch) g.release(token);
   }
@@ -131,8 +134,13 @@ export class Director {
   private prepareRound(g: Game) {
     for (let i = 0; i < g.matchupCount; i++) {
       const m = g.matchupDetail(i)!;
-      const [a, b] = m.answers.map((x) => x.text);
-      const text = `${m.prompt} ... "${a}" ... or ... "${b}"`;
+      const texts = m.answers.map((x) => `"${x.text}"`);
+      const text =
+        g.kind === 'bonus'
+          ? `The answer was: ${m.prompt}. And your questions were... ${texts.join(' ... ')}`
+          : g.kind === 'final'
+            ? `${m.prompt} ... ${texts.join(' ... ')}. Three votes each. Spend them wisely.`
+            : `${m.prompt} ... ${texts[0]} ... or ... ${texts[1]}`;
       // The first one is needed right now, so it uses the fast model.
       this.reads.set(m.id, this.say(text, i === 0 ? TTS_FAST : TTS_RICH, i === 0 ? 3 : 1));
       if (i % IMPROV_EVERY === 2) this.improvs.set(m.id, this.makeImprov(g, i));
@@ -143,6 +151,7 @@ export class Director {
     const m = g.matchupDetail();
     if (!m?.results) return;
     const token = g.hold(CAPS.reveal);
+    if (g.kind !== 'main') return this.poolReveal(g, ep, token);
     const [ra, rb] = m.results;
     const sweep = m.results.find((r) => r.sweep);
     const flop = m.results.find((r) => r.votes + r.audienceVotes === 0 && !r.isSafety);
@@ -196,6 +205,42 @@ export class Director {
     if (ep === this.epoch) g.release(token, 1500);
   }
 
+  /** Bonus and final: every answer at once, so react to the winner, the flops and the room. */
+  private async poolReveal(g: Game, ep: number, token: number) {
+    const m = g.matchupDetail()!;
+    const results = m.results!;
+    const top = Math.max(...results.map((r) => r.points));
+    const winners = results.filter((r) => r.points === top && top > 0);
+    void this.play(ep, [{ type: 'baked', name: g.kind === 'final' ? 'stinger_winner' : 'stinger_reveal' }], 'reaction');
+    const desc = m.answers
+      .map((a, i) => {
+        const r = results[i];
+        return `${this.name(a.playerId)} wrote "${a.text}"${a.isSafety ? ' (safety answer)' : ''}: ${r.votes + r.audienceVotes} vote(s), ${r.points} points`;
+      })
+      .join('\n');
+    const winnerNames = winners.map((w) => this.name(w.playerId)).join(' and ') || 'nobody';
+    const out = await this.writer.write(Reaction, {
+      ...this.style(false),
+      context: this.context(g),
+      task:
+        g.kind === 'bonus'
+          ? `Backwards round results. The answer was "${m.prompt}". The questions:\n${desc}\nCrown the best question (${winnerNames}), roast the worst one, in two sentences. Pick a crowd reaction and, if it helps the joke, a sound effect.`
+          : `FINAL round results for "${m.prompt}":\n${desc}\nThe top answer was ${winnerNames}'s. React in two sentences: hype the best answer, roast the one nobody voted for. Do not announce the overall game winner yet, that comes next.`,
+    });
+    const line = out?.line ?? fallback('win', { name: winnerNames });
+    this.moment(`${g.kind === 'bonus' ? 'Backwards round' : 'Final round'} "${m.prompt}": best answer by ${winnerNames}.`);
+    const [voiceItem, sfxItem] = await Promise.all([
+      this.say(line, TTS_FAST, 3),
+      out?.sfx ? this.effect(out.sfx, 3) : Promise.resolve(null),
+    ]);
+    const items: CueItem[] = [];
+    if (voiceItem) items.push(voiceItem);
+    if (sfxItem) items.push(sfxItem);
+    if (out && out.crowd !== 'none') items.push({ type: 'baked', name: `crowd_${out.crowd}` });
+    if (items.length) await this.play(ep, items, 'reaction');
+    if (ep === this.epoch) g.release(token, 2500);
+  }
+
   private async makeImprov(g: Game, index: number): Promise<CueItem[] | null> {
     const m = g.matchupDetail(index)!;
     const answers = m.answers.map((a) => `${this.name(a.playerId)}: "${a.text}"`).join(' / ');
@@ -234,7 +279,8 @@ export class Director {
   private async scores(g: Game, ep: number) {
     const token = g.hold(CAPS.scores);
     const total = this.deps.settings().mainRounds;
-    const last = total !== 'unlimited' && g.round >= total;
+    const last = g.kind !== 'main' || g.view().endAfterRound || (total !== 'unlimited' && g.mainRound >= total);
+    const choosing = g.awaitingHost;
     const humans = this.deps.seats().filter((s) => s.role === 'player' && !s.isBot && s.online);
     const pool = humans.length ? humans : this.deps.seats().filter((s) => s.role === 'player');
     const fresh = pool.filter((s) => !this.hotSeated.has(s.id));
@@ -245,9 +291,14 @@ export class Director {
       this.writer.write(Line, {
         ...this.style(false),
         context: ctx,
-        task: last
-          ? 'The final round is over. Build suspense over the scoreboard in one or two sentences, without naming the winner yet.'
-          : 'Comment on the scoreboard after this round: who is cooking, who is drowning. One or two sentences.',
+        task:
+          g.kind === 'bonus'
+            ? 'The bonus round is done and only the FINAL is left, worth huge points. Size up the scoreboard in one or two sentences: who can still steal it?'
+            : last
+              ? 'The main rounds are over. Size up the scoreboard in one or two sentences and tease what comes next (bonus or final round), without naming a winner.'
+              : choosing
+                ? 'Comment on the scoreboard after this round in one sentence, then ask the host whether they want another round or to head to the grand finale.'
+                : 'Comment on the scoreboard after this round: who is cooking, who is drowning. One or two sentences.',
       }),
       target
         ? this.writer.write(HotSeatAsk, {
@@ -316,6 +367,12 @@ export class Director {
 
   private context(g: Game) {
     const total = this.deps.settings().mainRounds;
+    const where =
+      g.kind === 'bonus'
+        ? 'BONUS ROUND (Backwards: players write the question for a given answer)'
+        : g.kind === 'final'
+          ? 'FINAL ROUND (everyone answers one prompt, 3 votes each, huge points)'
+          : `ROUND ${g.mainRound}${total === 'unlimited' ? ' (unlimited mode)' : ` of ${total}`} (points x${Math.min(g.mainRound, 3)})`;
     const players = this.deps
       .seats()
       .filter((s) => s.role === 'player')
@@ -324,7 +381,7 @@ export class Director {
       .map((p, i) => `${i + 1}. ${p.name}: ${p.score}`)
       .join('\n');
     return [
-      `ROUND ${g.round}${total === 'unlimited' ? '' : ` of ${total}`} (points x${Math.min(g.round, 3)})`,
+      where,
       `SCOREBOARD\n${players}`,
       this.moments.length ? `WHAT HAS HAPPENED\n${this.moments.slice(-10).map((m) => `- ${m}`).join('\n')}` : '',
       this.said.length ? `THINGS YOU HAVE ALREADY SAID (do not repeat them)\n${this.said.slice(-8).map((s) => `- ${s}`).join('\n')}` : '',

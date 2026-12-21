@@ -48,10 +48,20 @@ export class SupabaseStore implements Store {
     );
   }
 
-  async insertMatchups(gameId: string, round: number, rows: { key: string; idx: number; prompt: string; players: [string, string] }[]) {
+  async insertMatchups(gameId: string, round: number, rows: { key: string; idx: number; prompt: string; players: string[]; kind?: string }[]) {
     check(
       await this.db.from('zinger_matchups').upsert(
-        rows.map((r) => ({ game_id: gameId, key: r.key, round, idx: r.idx, prompt: r.prompt, player_a: r.players[0], player_b: r.players[1] })),
+        rows.map((r) => ({
+          game_id: gameId,
+          key: r.key,
+          round,
+          kind: r.kind ?? 'main',
+          idx: r.idx,
+          prompt: r.prompt,
+          players: r.players,
+          player_a: r.players.length === 2 ? r.players[0] : null,
+          player_b: r.players.length === 2 ? r.players[1] : null,
+        })),
         { onConflict: 'game_id,key', ignoreDuplicates: true },
       ),
     );
@@ -71,8 +81,16 @@ export class SupabaseStore implements Store {
     if (!rows.length) return;
     check(
       await this.db.from('zinger_votes').upsert(
-        rows.map((r) => ({ game_id: gameId, matchup_key: key, voter_id: r.voterId, target_player_id: r.targetId, is_audience: r.isAudience })),
-        { onConflict: 'game_id,matchup_key,voter_id', ignoreDuplicates: true },
+        rows.map((r, i) => ({
+          game_id: gameId,
+          matchup_key: key,
+          voter_id: r.voterId,
+          // The final lets one voter cast several votes: number them per voter.
+          slot: rows.slice(0, i).filter((x) => x.voterId === r.voterId).length,
+          target_player_id: r.targetId,
+          is_audience: r.isAudience,
+        })),
+        { onConflict: 'game_id,matchup_key,voter_id,slot', ignoreDuplicates: true },
       ),
     );
   }
@@ -156,8 +174,9 @@ export class SupabaseStore implements Store {
       matchups: matchups.map((m) => ({
         key: m.key,
         round: m.round,
+        kind: m.kind ?? 'main',
         prompt: m.prompt,
-        answers: [m.player_a, m.player_b].map((pid: string) => {
+        answers: ((m.players as string[] | null) ?? [m.player_a, m.player_b]).map((pid: string) => {
           const a = answers.find((x) => x.matchup_key === m.key && x.player_id === pid);
           const vs = votes.filter((v) => v.matchup_key === m.key && v.target_player_id === pid);
           return {

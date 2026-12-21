@@ -7,7 +7,7 @@ import { TIMINGS } from './game/game';
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-const settings = RoomSettings.parse({ mainRounds: 2, answerSeconds: 30, voteSeconds: 10 });
+const settings = RoomSettings.parse({ mainRounds: 2, answerSeconds: 30, voteSeconds: 10, bonusRound: false, finalRound: false });
 const avatar = { preset: 'blob', color: '#ff8800' };
 
 async function settle(room: Room) {

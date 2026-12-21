@@ -42,3 +42,30 @@ export function scoreMatchup(a: SideTally, b: SideTally, multiplier: number): [S
 export function roundMultiplier(round: number): number {
   return Math.min(Math.max(round, 1), 3);
 }
+
+/** Bonus (Backwards) round: points per vote received, and a bonus for the most-voted answer. */
+export const BONUS_POINTS = { perVote: 500, top: 500 };
+/** Final round: each voter has 3 votes; big points per vote and for the top answer. */
+export const FINAL_POINTS = { perVote: 600, top: 1000 };
+
+/**
+ * Score a round where everyone answered the same prompt and votes went across all answers.
+ * The audience together counts as one voter's worth (`voterWeight` votes), split by how they voted.
+ * The answer(s) with the most weighted votes get the top bonus (`sweep` marks them).
+ */
+export function scorePool(
+  sides: SideTally[],
+  points: { perVote: number; top: number },
+  voterWeight: number,
+): SideScore[] {
+  const audTotal = sides.reduce((n, s) => n + s.audience, 0);
+  const w = sides.map((s) => s.votes + (audTotal > 0 ? (voterWeight * s.audience) / audTotal : 0));
+  const total = w.reduce((a, b) => a + b, 0);
+  const best = Math.max(0, ...w);
+  return sides.map((s, i) => {
+    const top = best > 0 && w[i] === best;
+    let p = points.perVote * w[i] + (top ? points.top : 0);
+    if (s.isSafety) p *= SAFETY_FACTOR;
+    return { share: total ? w[i] / total : 0, points: Math.round(p), sweep: top };
+  });
+}

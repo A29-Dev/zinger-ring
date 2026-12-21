@@ -104,7 +104,7 @@ describe('Game', () => {
   });
 
   it('plays all matchups and rounds, then ends; round 2 is worth double', () => {
-    const { game, seats } = setup(3, { mainRounds: 2 });
+    const { game, seats } = setup(3, { mainRounds: 2, bonusRound: false, finalRound: false });
     game.start();
     for (let round = 1; round <= 2; round++) {
       vi.advanceTimersByTime(TIMINGS.roundIntroMs);

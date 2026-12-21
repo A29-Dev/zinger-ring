@@ -28,8 +28,22 @@ export class BotDriver {
       } else if (view.phase === 'voting' && view.matchup) {
         const you = game.youView(bot);
         if (!you.canVote || you.votedFor) continue;
-        const choice = view.matchup.answers[this.rng() < 0.5 ? 0 : 1].id;
-        this.once(`${choice.slice(0, -2)}:vote:${bot.id}`, 1200 + this.rng() * 4000, () => game.vote(bot.id, choice));
+        const options = view.matchup.answers.map((a) => a.id).filter((id) => id !== you.ownAnswerId);
+        if (!options.length) continue;
+        const pick = () => options[Math.floor(this.rng() * options.length)];
+        const key = `${view.round}:${view.matchup.index}:vote:${bot.id}`;
+        if (view.votesPerVoter > 1) {
+          // Final: spread the votes, never more than 2 on one answer.
+          const picks: string[] = [];
+          for (let tries = 0; picks.length < view.votesPerVoter && tries < 20; tries++) {
+            const c = pick();
+            if (picks.filter((x) => x === c).length < 2) picks.push(c);
+          }
+          this.once(key, 2000 + this.rng() * 6000, () => game.voteMany(bot.id, picks));
+        } else {
+          const choice = pick();
+          this.once(key, 1200 + this.rng() * 4000, () => game.vote(bot.id, choice));
+        }
       }
     }
   }

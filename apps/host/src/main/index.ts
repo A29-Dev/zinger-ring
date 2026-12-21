@@ -2,6 +2,14 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+/**
+ * Dev only: ZINGER_PROFILE=name runs a second copy with its own saved settings and a "(name)" window
+ * title, so a test copy never touches the copy you are playing on.
+ */
+const PROFILE = process.env.ZINGER_PROFILE?.replace(/[^\w-]/g, '') || '';
+if (PROFILE) app.setPath('userData', join(app.getPath('userData'), `profile-${PROFILE}`));
+const TITLE = PROFILE ? `Zinger Ring (${PROFILE})` : 'Zinger Ring';
+
 /** Minimal .env reader: apps/host/.env in dev, <userData>/zinger.env when packaged. */
 function loadEnv(): Record<string, string> {
   const files = [join(app.getPath('userData'), 'zinger.env'), join(process.cwd(), '.env'), join(__dirname, '../../.env')];
@@ -33,7 +41,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 540,
     backgroundColor: '#1b1430',
-    title: 'Zinger Ring',
+    title: TITLE,
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
@@ -43,6 +51,7 @@ function createWindow() {
       autoplayPolicy: 'no-user-gesture-required',
     },
   });
+  if (PROFILE) win.on('page-title-updated', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: 'deny' };
