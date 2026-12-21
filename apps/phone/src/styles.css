@@ -30,3 +30,25 @@ button.big:active:not(:disabled) { transform: scale(0.97); }
 .hint { opacity: 0.6; margin: 0; }
 .vip { background: #ffe156; color: #1b1430; font-weight: 900; padding: 4px 14px; border-radius: 999px; margin: 0; }
 .banner { position: fixed; top: 0; left: 0; right: 0; background: #ff5d73; text-align: center; padding: 6px; font-weight: 700; z-index: 10; }
+
+/* ---------- game ---------- */
+.card.game { flex: 1; position: relative; justify-content: center; }
+.timer { position: absolute; top: 14px; right: 16px; font-size: 26px; font-weight: 900; background: #140f25; border-radius: 999px; min-width: 52px; text-align: center; padding: 6px 12px; }
+.timer.low { background: #ff5d73; }
+.info { text-align: center; display: flex; flex-direction: column; gap: 10px; }
+.info-big { font-size: 34px; font-weight: 900; margin: 0; }
+.info-small { font-size: 20px; opacity: 0.8; margin: 0; }
+.writing, .voting { display: flex; flex-direction: column; gap: 14px; }
+.count { margin: 0; opacity: 0.7; font-weight: 700; }
+.prompt { font-size: 26px; font-weight: 800; margin: 0; line-height: 1.2; }
+.prompt.small { font-size: 20px; text-align: center; opacity: 0.9; }
+textarea { font: inherit; font-size: 22px; padding: 14px; border-radius: 12px; border: 2px solid #4a3d75; background: #140f25; color: #fff; resize: none; outline: none; }
+textarea:focus { border-color: #ffe156; }
+.chars { margin: -8px 0 0; text-align: right; opacity: 0.5; font-size: 14px; }
+/* Colourblind-safe pair: blue / orange */
+.vote-btn { font: inherit; font-size: 24px; font-weight: 800; color: #fff; border: 4px solid transparent; border-radius: 18px; padding: 22px 16px; min-height: 110px; transition: opacity 0.15s, transform 0.1s; }
+.vote-btn.v0 { background: #2f6fd6; }
+.vote-btn.v1 { background: #e07b1a; }
+.vote-btn.picked { border-color: #fff; transform: scale(1.02); }
+.vote-btn.faded { opacity: 0.4; }
+.vote-btn:active { transform: scale(0.97); }

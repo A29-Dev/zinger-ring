@@ -2,11 +2,13 @@ import type { Server as HttpServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { Server, type Socket } from 'socket.io';
 import {
+  HostAddBots,
   HostCreateRoom,
   HostKick,
   HostResume,
-  MIN_PLAYERS,
+  PlayerAnswer,
   PlayerJoin,
+  PlayerVote,
   RoomSettings,
   cleanName,
   type ClientToServerEvents,
@@ -46,13 +48,22 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
   });
   const rooms = new Map<string, Room>();
 
-  const broadcast = (room: Room) => io.to(room.code).emit('room:state', room.toState());
+  /** Send the shared room state to everyone, and each device its private view. */
+  const broadcast = (room: Room) => {
+    io.to(room.code).emit('room:state', room.toState());
+    if (!room.game) return;
+    for (const seat of room.seats()) {
+      const p = room.players.get(seat.id);
+      if (p?.socketId) io.to(p.socketId).emit('you:state', room.game.youView(seat));
+    }
+  };
 
   const sweep = setInterval(() => {
     const idle = opts.idleMs ?? 60 * 60_000;
     for (const [code, room] of rooms) {
       if (!room.hostSocketId && Date.now() - room.lastActivity > idle) {
         io.to(code).emit('room:closed', 'The room timed out');
+        room.close();
         rooms.delete(code);
       }
     }
@@ -60,11 +71,7 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
   sweep.unref();
 
   const startGame = (room: Room) => {
-    if (room.phase !== 'lobby') return;
-    if (room.seated().length < MIN_PLAYERS) return;
-    room.phase = 'playing'; // the real state machine arrives in Phase 2
-    room.touch();
-    broadcast(room);
+    if (!room.startGame()) broadcast(room);
   };
 
   io.on('connection', (socket: Sock) => {
@@ -76,7 +83,7 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       if (!tokenOk(p.data.hostToken, opts.hostToken)) return ack({ ok: false, error: 'Wrong host token' });
       const code = makeRoomCode((c) => rooms.has(c));
       const settings = RoomSettings.parse(p.data.settings);
-      const room = new Room(code, settings, `${opts.publicUrl}/join/${code}`);
+      const room = new Room(code, settings, `${opts.publicUrl}/join/${code}`, broadcast);
       room.hostSocketId = socket.id;
       rooms.set(code, room);
       socket.data = { code, kind: 'host' };
@@ -116,6 +123,34 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
     socket.on('host:startGame', () => {
       const room = roomOf();
       if (room && socket.data.kind === 'host') startGame(room);
+    });
+
+    socket.on('host:skip', () => {
+      const room = roomOf();
+      if (room?.game && socket.data.kind === 'host') room.game.skip();
+    });
+
+    socket.on('host:addBots', (raw) => {
+      const room = roomOf();
+      const p = HostAddBots.safeParse(raw);
+      if (!room || socket.data.kind !== 'host' || !p.success) return;
+      if (room.addBots(p.data.count) > 0) broadcast(room);
+    });
+
+    socket.on('player:answer', (raw, ack) => {
+      const room = roomOf();
+      const p = PlayerAnswer.safeParse(raw);
+      const me = room?.findBySocket(socket.id);
+      if (!room?.game || !me || !p.success) return ack({ ok: false, error: 'Not now' });
+      const r = room.game.submitAnswer(me.id, p.data.promptId, p.data.text);
+      ack(r.ok ? { ok: true, data: null } : r);
+    });
+
+    socket.on('player:vote', (raw) => {
+      const room = roomOf();
+      const p = PlayerVote.safeParse(raw);
+      const me = room?.findBySocket(socket.id);
+      if (room?.game && me && p.success) room.game.vote(me.id, p.data.answerId);
     });
 
     socket.on('player:join', (raw, ack) => {

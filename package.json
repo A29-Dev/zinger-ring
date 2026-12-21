@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "packageManager": "pnpm@9.15.9",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev:server": "pnpm --filter @zinger/server dev",
     "dev:phone": "pnpm --filter @zinger/phone dev",
@@ -11,6 +13,7 @@
     "build": "pnpm --filter @zinger/phone build && pnpm --filter @zinger/server build",
     "start": "pnpm --filter @zinger/server start",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r --if-present test"
+    "test": "pnpm -r --if-present test",
+    "dev:host:bots": "ZINGER_BOTS=6 pnpm --filter @zinger/host dev"
   }
 }

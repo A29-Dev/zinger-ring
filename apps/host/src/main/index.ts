@@ -17,9 +17,13 @@ function loadEnv(): Record<string, string> {
 }
 
 const env = { ...loadEnv(), ...process.env };
+// `--bots 6` (or ZINGER_BOTS=6) fills the lobby with bot players for solo play-testing.
+const botsArg = process.argv.findIndex((a) => a === '--bots' || a.startsWith('--bots='));
+const botsValue = botsArg < 0 ? undefined : process.argv[botsArg].split('=')[1] ?? process.argv[botsArg + 1];
 const config = {
   serverUrl: env.ZINGER_SERVER_URL ?? 'http://localhost:3001',
   hostToken: env.ZINGER_HOST_TOKEN ?? '',
+  bots: Math.max(0, Math.min(10, Number(botsValue ?? env.ZINGER_BOTS ?? 0) || 0)),
 };
 
 function createWindow() {

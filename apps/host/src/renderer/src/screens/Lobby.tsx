@@ -4,7 +4,7 @@ import { GAME_NAME, MIN_PLAYERS, type PublicPlayer, type RoomState } from '@zing
 import { AvatarIcon } from '../components/Avatar';
 import { idleBob, popIn } from '../motion';
 
-export function Lobby({ room, onKick, onStart, onNewRoom }: { room: RoomState; onKick: (id: string) => void; onStart: () => void; onNewRoom: () => void }) {
+export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: RoomState; onKick: (id: string) => void; onStart: () => void; onNewRoom: () => void; onAddBot: () => void }) {
   const [qr, setQr] = useState('');
   useEffect(() => {
     QRCode.toDataURL(room.joinUrl, { margin: 1, width: 520, color: { dark: '#1b1430', light: '#ffffff' } }).then(setQr);
@@ -38,10 +38,11 @@ export function Lobby({ room, onKick, onStart, onNewRoom }: { room: RoomState; o
                 {canStart ? 'Start game' : `Need ${MIN_PLAYERS - room.players.length} more`}
               </button>
               <button className="ghost" onClick={onNewRoom}>New room</button>
+              {room.players.length < room.settings.maxPlayers && (
+                <button className="ghost" onClick={onAddBot} title="Add a bot player for testing">+ Bot</button>
+              )}
             </>
-          ) : (
-            <p className="started">Game started! (Rounds arrive in Phase 2.)</p>
-          )}
+          ) : null}
         </div>
       </div>
     </div>
@@ -64,6 +65,7 @@ function PlayerCard({ p, i, onKick }: { p: PublicPlayer; i: number; onKick: (id:
       <div ref={face}><AvatarIcon avatar={p.avatar} size={150} /></div>
       <div className="pname">{p.name}</div>
       {p.isVip && <div className="badge">VIP</div>}
+      {p.isBot && <div className="badge bot">BOT</div>}
       {!p.connected && <div className="badge away">away</div>}
       <button className="kick" onClick={() => onKick(p.id)} title="Kick">✕</button>
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { GAME_NAME, MIN_PLAYERS, NAME_MAX, type Avatar, type Role, type RoomState } from '@zinger/shared';
+import { GAME_NAME, MIN_PLAYERS, NAME_MAX, type Avatar, type Role, type RoomState, type YouView } from '@zinger/shared';
+import { GameScreen } from './Game';
 import { deviceToken, socket, vibrate } from './socket';
 
 const COLORS = ['#ff5d73', '#ffb347', '#ffe156', '#5be37d', '#4cc9f0', '#7b6cff', '#f15bb5', '#c9c9c9'];
@@ -29,7 +30,13 @@ export function App() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [me, setMe] = useState<{ playerId: string; role: Role } | null>(null);
-  const [room, setRoom] = useState<RoomState | null>(null);
+  const [room, setRoomRaw] = useState<RoomState | null>(null);
+  const [you, setYou] = useState<YouView | null>(null);
+  const [offset, setOffset] = useState(0);
+  const setRoom = (r: RoomState | null) => {
+    if (r?.game) setOffset(r.game.serverNow - Date.now());
+    setRoomRaw(r);
+  };
   const [connected, setConnected] = useState(socket.connected);
   const session = useRef<Session | null>(saved && (!urlCode || saved.code === urlCode) ? saved : null);
 
@@ -66,6 +73,7 @@ export function App() {
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('room:state', setRoom);
+    socket.on('you:state', setYou);
     socket.on('you:kicked', () => {
       session.current = null;
       localStorage.removeItem('zr.session');
@@ -85,6 +93,7 @@ export function App() {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('room:state', setRoom);
+      socket.off('you:state', setYou);
       socket.off('you:kicked');
       socket.off('room:closed');
     };
@@ -168,10 +177,11 @@ export function App() {
             <p className="status">You're in! Waiting for the VIP to start…</p>
           )}
         </section>
+      ) : room.game ? (
+        <GameScreen room={room} you={you?.playerId === me.playerId ? you : null} offset={offset} />
       ) : (
         <section className="card center">
-          <p className="status">The game has started. Look at the stream!</p>
-          <p className="hint">(Rounds arrive in the next build.)</p>
+          <p className="status">Look at the stream!</p>
         </section>
       )}
     </main>

@@ -29,11 +29,14 @@ export type Avatar = z.infer<typeof Avatar>;
 export const Phase = z.enum(['lobby', 'playing', 'ended']);
 export type Phase = z.infer<typeof Phase>;
 
+export const ANSWER_MAX = 80;
+
 export const PublicPlayer = z.object({
   id: z.string(),
   name: z.string(),
   avatar: Avatar,
   isVip: z.boolean(),
+  isBot: z.boolean(),
   connected: z.boolean(),
 });
 export type PublicPlayer = z.infer<typeof PublicPlayer>;
@@ -46,8 +49,67 @@ export const RoomState = z.object({
   audienceCount: z.number().int(),
   hostConnected: z.boolean(),
   joinUrl: z.string(),
+  game: z.lazy(() => GameView).nullable(),
 });
 export type RoomState = z.infer<typeof RoomState>;
+
+// ---------- game views ----------
+
+export const GamePhase = z.enum(['roundIntro', 'writing', 'voting', 'reveal', 'scores', 'gameOver']);
+export type GamePhase = z.infer<typeof GamePhase>;
+
+export const AnswerResult = z.object({
+  answerId: z.string(),
+  playerId: z.string(),
+  votes: z.number().int(), // player votes
+  audienceVotes: z.number().int(),
+  share: z.number(), // 0..1 of the weighted vote
+  points: z.number().int(),
+  sweep: z.boolean(),
+  isSafety: z.boolean(),
+});
+export type AnswerResult = z.infer<typeof AnswerResult>;
+
+export const MatchupView = z.object({
+  index: z.number().int(),
+  count: z.number().int(),
+  prompt: z.string(),
+  answers: z.array(z.object({ id: z.string(), text: z.string() })),
+  votesIn: z.number().int(),
+  votersExpected: z.number().int(),
+  /** Only present in the reveal phase: who wrote what and how the vote went. */
+  results: z.array(AnswerResult).optional(),
+});
+export type MatchupView = z.infer<typeof MatchupView>;
+
+export const GameView = z.object({
+  phase: GamePhase,
+  round: z.number().int(),
+  totalRounds: z.union([z.number().int(), z.literal('unlimited')]),
+  multiplier: z.number(),
+  /** Epoch ms when the current phase ends, or null if it waits on the host. */
+  deadline: z.number().nullable(),
+  serverNow: z.number(),
+  /** Writing phase: answers submitted per player id, out of `answersNeeded`. */
+  submitted: z.record(z.number().int()),
+  answersNeeded: z.number().int(),
+  matchup: MatchupView.nullable(),
+  scores: z.record(z.number().int()),
+  /** Points gained this round, for the scores screen. */
+  roundGains: z.record(z.number().int()),
+});
+export type GameView = z.infer<typeof GameView>;
+
+/** Private, per-device view. */
+export const YouView = z.object({
+  playerId: z.string(),
+  role: z.lazy(() => Role),
+  prompts: z.array(z.object({ id: z.string(), text: z.string(), answered: z.boolean() })),
+  canVote: z.boolean(),
+  votedFor: z.string().nullable(),
+  inMatchup: z.boolean(),
+});
+export type YouView = z.infer<typeof YouView>;
 
 export const Role = z.enum(['player', 'audience']);
 export type Role = z.infer<typeof Role>;
@@ -60,6 +122,9 @@ export const HostCreateRoom = z.object({
 });
 export const HostResume = z.object({ hostToken: z.string().min(1), code: RoomCode });
 export const HostKick = z.object({ playerId: z.string() });
+export const HostAddBots = z.object({ count: z.number().int().min(1).max(10) });
+export const PlayerAnswer = z.object({ promptId: z.string().max(64), text: z.string().max(500) });
+export const PlayerVote = z.object({ answerId: z.string().max(64) });
 
 export const PlayerJoin = z.object({
   code: RoomCode,
@@ -82,12 +147,17 @@ export interface ClientToServerEvents {
   'host:resume': (p: z.input<typeof HostResume>, ack: (r: HostRoomAck) => void) => void;
   'host:kick': (p: z.input<typeof HostKick>) => void;
   'host:startGame': () => void;
+  'host:skip': () => void;
+  'host:addBots': (p: z.input<typeof HostAddBots>) => void;
+  'player:answer': (p: z.input<typeof PlayerAnswer>, ack: (r: Ack<null>) => void) => void;
+  'player:vote': (p: z.input<typeof PlayerVote>) => void;
   'player:join': (p: z.input<typeof PlayerJoin>, ack: (r: JoinAck) => void) => void;
   'player:startGame': () => void;
 }
 
 export interface ServerToClientEvents {
   'room:state': (s: RoomState) => void;
+  'you:state': (s: YouView) => void;
   'you:kicked': () => void;
   'room:closed': (reason: string) => void;
 }
