@@ -1,4 +1,4 @@
-import type { Cue, CueItem } from '@zinger/shared';
+import type { Cue, CueItem, ShowEvent } from '@zinger/shared';
 
 /**
  * Everything the host plays: music beds (crossfaded per screen), ambience, UI sounds,
@@ -10,7 +10,7 @@ const VOL_KEY = 'zr.volume';
 
 export type Caption =
   | { kind: 'line'; speaker: string; text: string; mc: boolean; cue: Cue['kind'] }
-  | { kind: 'scene'; title: string; cast: { name: string; blurb: string }[]; lines: { speaker: string; text: string }[]; at: number }
+  | { kind: 'scene'; title: string; cast: { name: string; blurb: string }[]; lines: { speaker: string; text: string }[]; at: number; event?: ShowEvent }
   | { kind: 'sfx'; label: string };
 
 type Volumes = { master: number; music: number; voice: number; sfx: number };
@@ -144,7 +144,7 @@ class AudioEngine {
         const prev = this.musicName;
         this.music('improv');
         const el = this.load(base + item.url, this.vol.voice);
-        const show = () => this.onCaption({ kind: 'scene', title: item.title, cast: item.cast, lines: item.lines, at: el.currentTime / (el.duration || 1) });
+        const show = () => this.onCaption({ kind: 'scene', title: item.title, cast: item.cast, lines: item.lines, at: el.currentTime / (el.duration || 1), event: item.event });
         const tick = setInterval(show, 250);
         show();
         await this.waitEnd(el);

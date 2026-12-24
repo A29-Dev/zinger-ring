@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GameView, PublicPlayer } from '@zinger/shared';
+import type { GameView, PublicPlayer, ShowEvent } from '@zinger/shared';
 import { audio, type Caption } from '../audio';
 import { winPop } from '../motion';
 import { AvatarIcon } from './Avatar';
 import { McFace } from './McFace';
-import { Segments, Win } from './Win';
+import { Segments, Win, type WinColor } from './Win';
+
+/** Each event's window: file name, title-bar colour and the strip along the top. */
+const EVENT_LOOK: Record<Exclude<ShowEvent, 'court'>, { file: string; color: WinColor; strip: string | null }> = {
+  improv: { file: 'IMPROV.EXE', color: 'lilac', strip: null },
+  news: { file: 'BREAKING_NEWS.EXE', color: 'ink', strip: '● LIVE  BREAKING NEWS' },
+  advert: { file: 'SPONSORED.EXE', color: 'yellow', strip: '★ PAID ADVERTISEMENT ★ NO REFUNDS ★' },
+  caller: { file: 'LINE_1.EXE', color: 'mint', strip: '☎ LINE 1  ON AIR' },
+  fanMail: { file: 'FAN_MAIL.EML', color: 'pink', strip: '✉ YOU HAVE (1) FAN' },
+};
 
 /** The MC's on-screen presence: messenger captions, improv scenes, sound-effect toasts and the hot seat. */
 export function ShowOverlay({ caption, g, byId, offset }: { caption: Caption | null; g: GameView | null; byId: Map<string, PublicPlayer>; offset: number }) {
@@ -65,8 +74,11 @@ function Scene({ scene }: { scene: Extract<Caption, { kind: 'scene' }> }) {
     return startsAt <= scene.at + 0.02;
   });
   const colors = ['blue', 'orange'];
+  const ev = scene.event && scene.event !== 'court' ? scene.event : 'improv';
+  const { file, color, strip } = EVENT_LOOK[ev];
   return (
-    <Win ref={ref} title={`IMPROV.EXE — ${scene.title}`} color="lilac" className="scene-win">
+    <Win ref={ref} title={`${file} — ${scene.title}`} color={color} className={`scene-win ev-${ev}`}>
+      {strip && <div className="scene-strip">{strip}</div>}
       <div className="scene-cast">
         {scene.cast.map((c, i) => (
           <div key={c.name} className={`cast-card ${colors[i]}`}>
@@ -113,12 +125,12 @@ function HotSeat({ hs, player, offset }: { hs: NonNullable<GameView['hotSeat']>;
   useEffect(() => audio.sfx('ui_error'), []);
   const left = Math.max(0, hs.deadline - (now + offset));
   return (
-    <Win ref={ref} title="HOT_SEAT.EXE — Warning" color="orange" className="hotseat-win">
+    <Win ref={ref} title={hs.kind === 'plea' ? 'COMEDY_COURT.EXE — All rise' : 'HOT_SEAT.EXE — Warning'} color="orange" className="hotseat-win">
       <div className="hs-row">
-        <div className="hs-warn">!</div>
+        <div className="hs-warn">{hs.kind === 'plea' ? '⚖' : '!'}</div>
         <div className="hs-main">
           <div className="hs-who">
-            {player && <AvatarIcon avatar={player.avatar} size={72} />} {player?.name ?? 'Someone'}, you're on the spot
+            {player && <AvatarIcon avatar={player.avatar} size={72} />} {player?.name ?? 'Someone'}, {hs.kind === 'plea' ? 'you stand accused' : "you're on the spot"}
           </div>
           <div className="hs-q">{hs.question}</div>
           {hs.answered ? (
@@ -126,7 +138,7 @@ function HotSeat({ hs, player, offset }: { hs: NonNullable<GameView['hotSeat']>;
           ) : (
             <>
               <Segments value={left / 20_000} count={20} color="#ff8a3d" />
-              <div className="hs-hint">Answer on your phone!</div>
+              <div className="hs-hint">{hs.kind === 'plea' ? 'Enter your plea on your phone!' : 'Answer on your phone!'}</div>
             </>
           )}
         </div>

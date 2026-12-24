@@ -46,7 +46,7 @@ describe('prompt packs', () => {
     expect(room.game!.youView(room.seats().find((s) => s.id === sam.id)!).promptsToWrite).toBe(PROMPTS_EACH);
     vi.advanceTimersByTime(12_000); // bots write theirs
     expect(room.game!.phase).toBe('promptWriting'); // still waiting on Sam
-    const mine = ['A bad name for a boat', 'What grandma really keeps in her purse', 'The worst wedding toast opener', 'A terrible thing to yell in a library', 'The secret ingredient in gas station sushi'];
+    const mine = ['A bad name for a boat', 'What grandma really keeps in her purse', 'The worst wedding toast opener', 'A terrible thing to yell in a submarine', 'The secret ingredient in gas station sushi'];
     for (const t of mine) expect(room.addPrompt(sam.id, t).ok).toBe(true);
     expect(room.game!.phase).toBe('roundIntro'); // started as soon as the last one landed
     expect(room.roomPrompts).toHaveLength(20);

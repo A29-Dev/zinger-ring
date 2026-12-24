@@ -13,7 +13,9 @@ export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: Ro
 
   const host = room.joinUrl.replace(/^https?:\/\//, '').replace(/\/join\/.*$/, '');
   const slots = Array.from({ length: room.settings.maxPlayers }, (_, i) => room.players[i]);
-  const canStart = room.players.length >= MIN_PLAYERS;
+  const enough = room.players.length >= MIN_PLAYERS;
+  const theme = room.theme;
+  const canStart = enough && theme?.status !== 'loading';
   const added = Object.values(room.promptCounts ?? {}).reduce((a, b) => a + b, 0);
 
   return (
@@ -40,6 +42,16 @@ export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: Ro
         </p>
       </div>
       <div className="lobby-right">
+        {theme && (
+          <div className={`theme-banner ${theme.status}`}>
+            <b>{theme.look?.title ?? theme.name}</b>
+            <span>
+              {theme.status === 'failed'
+                ? 'Couldn’t write prompts for this theme, so tonight uses the regular ones.'
+                : theme.look?.tagline || (theme.status === 'loading' ? 'Writing prompts and redecorating…' : 'Tonight’s theme')}
+            </span>
+          </div>
+        )}
         <Win title={`C:\\PLAYERS — ${room.players.length} of ${room.settings.maxPlayers} connected`} color="blue" className="players-win">
         <div className="grid">
           {slots.map((p, i) => (p ? <PlayerCard key={p.id} p={p} i={i} onKick={onKick} prompts={room.promptCounts?.[p.id] ?? 0} /> : <div key={`e${i}`} className="slot empty">waiting...</div>))}
@@ -49,7 +61,7 @@ export function Lobby({ room, onKick, onStart, onNewRoom, onAddBot }: { room: Ro
           {room.phase === 'lobby' ? (
             <>
               <button className="primary" disabled={!canStart} onClick={onStart}>
-                {canStart ? 'Start game' : `Need ${MIN_PLAYERS - room.players.length} more`}
+                {!enough ? `Need ${MIN_PLAYERS - room.players.length} more` : canStart ? 'Start game' : 'Writing your theme…'}
               </button>
               <button className="ghost" onClick={onNewRoom}>New room</button>
               {room.players.length < room.settings.maxPlayers && (

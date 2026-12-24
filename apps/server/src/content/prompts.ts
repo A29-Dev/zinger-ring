@@ -38,6 +38,9 @@ export class PromptDeck {
   /** Prompts Claude wrote for this game. */
   private fresh: PackItem[] = [];
 
+  /** Themed answers for the Backwards round. */
+  private backwards: string[] = [];
+
   constructor(
     private rating: RoomSettings['rating'],
     private rng: Rng = Math.random,
@@ -79,6 +82,11 @@ export class PromptDeck {
     const add = texts.filter((t) => !known.has(t.toLowerCase())).map((text) => ({ text, authorName: null }));
     this.fresh = shuffle([...this.fresh, ...add], this.rng);
     return add.length;
+  }
+
+  /** Themed answers for the Backwards round, used before the built-in ones. */
+  setBackwards(items: string[]) {
+    this.backwards = items;
   }
 
   /** Fresh prompts not dealt yet. */
@@ -144,7 +152,8 @@ export class PromptDeck {
 
   /** An answer for the Backwards bonus round, not dealt before in this game. */
   takeBackwards(): string {
-    const pool = this.rating === 'adult' && this.rng() < ADULT_SHARE ? [...BACKWARDS_ADULT, ...BACKWARDS_FAMILY] : BACKWARDS_FAMILY;
+    const themed = this.backwards.filter((p) => !this.used.has(p.toLowerCase()));
+    const pool = themed.length ? themed : this.rating === 'adult' && this.rng() < ADULT_SHARE ? [...BACKWARDS_ADULT, ...BACKWARDS_FAMILY] : BACKWARDS_FAMILY;
     const fresh = pool.filter((p) => !this.used.has(p.toLowerCase()));
     const src = fresh.length ? fresh : pool;
     const p = src[Math.floor(this.rng() * src.length)];

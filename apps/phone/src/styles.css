@@ -15,7 +15,7 @@ body {
   background:
     linear-gradient(rgba(255,255,255,.45) 1.5px, transparent 1.5px) 0 0 / 40px 40px,
     linear-gradient(90deg, rgba(255,255,255,.45) 1.5px, transparent 1.5px) 0 0 / 40px 40px,
-    linear-gradient(160deg, #f9b4dc 0%, #d2bfff 45%, #a6e9f2 100%) fixed;
+    var(--desk, linear-gradient(160deg, #f9b4dc 0%, #d2bfff 45%, #a6e9f2 100%)) fixed;
 }
 .screen { min-height: 100%; padding: max(16px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 16px; }
 .logo { text-align: center; font-family: var(--chunky); font-size: 44px; margin: 14px 0 0; letter-spacing: -1px; color: #fff; -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 3px 3px 0 var(--pink), 6px 6px 0 var(--ink); transform: rotate(-3deg); }
@@ -89,3 +89,18 @@ button.secondary {
 }
 button.secondary:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink, #1b1430); }
 button.link { font: inherit; background: none; border: 0; text-decoration: underline; color: inherit; cursor: pointer; padding: 6px; }
+
+/* Themed games */
+.theme-tag { margin: 0; background: var(--yellow); border: 3px solid var(--ink); border-radius: 8px; padding: 4px 14px; font-family: var(--chunky); font-size: 18px; }
+[data-theme] body { --grid: transparent; }
+[data-theme='storybook'] { --chunky: Georgia, 'Palatino Linotype', serif; --mono: Georgia, serif; }
+[data-theme='storybook'] .card { border-style: double; border-width: 7px; border-radius: 18px; overflow: hidden; }
+[data-theme='neon'] .card { border-radius: 4px; box-shadow: 0 0 0 2px var(--pink), 0 0 26px var(--pink); }
+[data-theme='noir'] { --chunky: 'Courier New', monospace; --mono: 'Courier New', monospace; }
+[data-theme='noir'] .card { border-radius: 0; box-shadow: 9px 9px 0 rgba(0, 0, 0, 0.75); }
+[data-theme='comic'] .card { border-width: 5px; border-radius: 4px; }
+[data-theme='official'] { --chunky: Georgia, 'Times New Roman', serif; }
+[data-theme='official'] .card { border-radius: 2px; border-width: 2px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); }
+
+.tip { margin: -4px 0 0; font-size: 14px; opacity: 0.8; }
+.direction { font: italic 700 0.75em Georgia, serif; border: 2px dashed currentColor; border-radius: 6px; padding: 0 6px; margin: 0 4px; }

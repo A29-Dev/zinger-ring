@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PROMPTS_EACH, type GameView, type HostControlAction, type PublicPlayer, type RoomState } from '@zinger/shared';
+import { answerParts, PROMPTS_EACH, type GameView, type HostControlAction, type PublicPlayer, type RoomState } from '@zinger/shared';
 import { AvatarIcon } from '../components/Avatar';
 import { PixelCursor } from '../components/Desktop';
 import { HostTimer } from '../components/Timer';
@@ -36,7 +36,7 @@ export function GameStage({ room, offset, onSkip, onControl, onHide, onNewRoom }
       );
       break;
     case 'roundIntro':
-      screen = <RoundIntro g={g} />;
+      screen = <RoundIntro g={g} tagline={room.theme?.look?.tagline} />;
       break;
     case 'writing':
       screen = <Writing g={g} players={room.players} />;
@@ -80,7 +80,7 @@ export function GameStage({ room, offset, onSkip, onControl, onHide, onNewRoom }
   );
 }
 
-function RoundIntro({ g }: { g: GameView }) {
+function RoundIntro({ g, tagline }: { g: GameView; tagline?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const win = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -95,7 +95,7 @@ function RoundIntro({ g }: { g: GameView }) {
         : ([
             `round_${g.mainRound}.exe`,
             `Round ${g.mainRound}`,
-            g.multiplier > 1 ? `Every point is worth ×${g.multiplier}` : 'Two prompts each. Make them laugh.',
+            g.multiplier > 1 ? `Every point is worth ×${g.multiplier}` : tagline || 'Two prompts each. Make them laugh.',
             'pink',
           ] as const);
   return (
@@ -161,6 +161,16 @@ function Writing({
   );
 }
 
+/** An answer, with any [directions] for the voice shown as stage directions. */
+function AnswerText({ text }: { text: string }) {
+  if (text === HIDDEN) return <>{text}</>;
+  return (
+    <>
+      {answerParts(text).map((p, i) => (p.direction ? <i key={i} className="direction">{p.text}</i> : <span key={i}>{p.text}</span>))}
+    </>
+  );
+}
+
 function Matchup({ g, byId }: { g: GameView; byId: Map<string, PublicPlayer> }) {
   const m = g.matchup!;
   const cards = useRef<HTMLDivElement>(null);
@@ -203,7 +213,7 @@ function Matchup({ g, byId }: { g: GameView; byId: Map<string, PublicPlayer> }) 
           const author = r ? byId.get(r.playerId) : undefined;
           return (
             <Win key={a.id} title={i === 0 ? 'answer_A.txt' : 'answer_B.txt'} className={`answer-card c${i}`}>
-              <div className="answer-text">{a.text}</div>
+              <div className="answer-text"><AnswerText text={a.text} /></div>
               {r && (
                 <>
                   <div className="bar">
@@ -280,7 +290,7 @@ function PoolMatchup({ g, byId }: { g: GameView; byId: Map<string, PublicPlayer>
             <Win key={a.id} title={`${bonus ? 'question' : 'answer'}_${LETTERS[i]}.txt`} color="lilac" className={`pool-card ${r?.sweep ? 'top' : ''}`}>
               <div className="pool-text">
                 {bonus ? 'Q: ' : ''}
-                {a.text}
+                <AnswerText text={a.text} />
               </div>
               {r && (
                 <div className="author">

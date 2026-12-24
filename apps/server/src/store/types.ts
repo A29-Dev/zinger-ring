@@ -1,3 +1,4 @@
+import type { ThemePack } from '../ai/assistant';
 import type { Avatar, Role, RoomSettings } from '@zinger/shared';
 import type { GameSnapshot } from '../game/game';
 
@@ -21,6 +22,8 @@ export interface RoomSnapshot {
   usedPrompts: string[];
   /** Prompts players wrote for this game (lobby + write-your-own). */
   roomPrompts?: RoomPrompt[];
+  /** What Claude made for a themed game, so a resumed game keeps its look and voice. */
+  theme?: ThemePack | null;
   game: GameSnapshot;
 }
 

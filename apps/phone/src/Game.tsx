@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ANSWER_MAX, FINAL_MAX_PER_ANSWER, HOT_SEAT_MAX, PROMPT_MAX, PROMPTS_EACH, type RoomState, type RoundKind, type YouView } from '@zinger/shared';
+import { ANSWER_MAX, answerParts, FINAL_MAX_PER_ANSWER, HOT_SEAT_MAX, PROMPT_MAX, PROMPTS_EACH, type HotSeatKind, type RoomState, type RoundKind, type YouView } from '@zinger/shared';
 import { socket, vibrate } from './socket';
 import { Timer } from './Timer';
 
@@ -43,11 +43,11 @@ export function GameScreen({ room, you, offset }: { room: RoomState; you: YouVie
         ) : g.roundKind === 'final' ? (
           <Info big="The Final" small="One prompt, three votes each, huge points" />
         ) : (
-          <Info big={`Round ${g.mainRound}`} small={g.multiplier > 1 ? `Points ×${g.multiplier}` : 'Get your thinking cap on'} />
+          <Info big={`Round ${g.mainRound}`} small={g.multiplier > 1 ? `Points ×${g.multiplier}` : room.theme?.look?.tagline || 'Get your thinking cap on'} />
         );
       break;
     case 'writing':
-      body = you?.role === 'player' ? <Writing you={you} kind={g.roundKind} /> : <Info big="Players are writing…" small="You'll vote in a moment" />;
+      body = you?.role === 'player' ? <Writing you={you} kind={g.roundKind} voiced={room.settings.narrator} /> : <Info big="Players are writing…" small="You'll vote in a moment" />;
       break;
     case 'voting':
       body = <Voting room={room} you={you} />;
@@ -76,7 +76,7 @@ export function GameScreen({ room, you, offset }: { room: RoomState; you: YouVie
   }
 
   if (hotSeat) body = <HotSeat question={hotSeat.question} kind={hotSeat.kind} />;
-  const title = hotSeat ? 'HOT_SEAT.EXE' : g.phase === 'promptWriting' ? 'prompts.txt' : g.phase === 'writing' ? 'answer.txt' : g.phase === 'voting' ? 'vote.exe' : 'zinger_ring.exe';
+  const title = hotSeat ? (hotSeat.kind === 'plea' ? 'COMEDY_COURT.EXE' : 'HOT_SEAT.EXE') : g.phase === 'promptWriting' ? 'prompts.txt' : g.phase === 'writing' ? 'answer.txt' : g.phase === 'voting' ? 'vote.exe' : 'zinger_ring.exe';
   return (
     <section className={`card game ${hotSeat ? 'hot' : ''}`} data-title={title}>
       {hotSeat ? <Timer deadline={hotSeat.deadline} offset={offset} /> : (g.phase === 'writing' || g.phase === 'voting' || g.phase === 'promptWriting') && <Timer deadline={g.deadline} offset={offset} />}
@@ -86,7 +86,7 @@ export function GameScreen({ room, you, offset }: { room: RoomState; you: YouVie
   );
 }
 
-function HotSeat({ question, kind }: { question: string; kind: 'word' | 'opinion' }) {
+function HotSeat({ question, kind }: { question: string; kind: HotSeatKind }) {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
@@ -109,19 +109,19 @@ function HotSeat({ question, kind }: { question: string; kind: 'word' | 'opinion
         submit();
       }}
     >
-      <p className="count hot-label">⚠ You're in the hot seat!</p>
+      <p className="count hot-label">{kind === 'plea' ? '⚖️ Comedy Court: you stand accused!' : "⚠ You're in the hot seat!"}</p>
       <p className="prompt">{question}</p>
       <input
         value={text}
         maxLength={kind === 'word' ? 24 : HOT_SEAT_MAX}
-        placeholder={kind === 'word' ? 'One word…' : 'Be honest…'}
+        placeholder={kind === 'word' ? 'One word…' : kind === 'plea' ? 'Your plea…' : 'Be honest…'}
         autoFocus
         enterKeyHint="send"
         onChange={(e) => setText(kind === 'word' ? e.target.value.replace(/\s+/g, '') : e.target.value)}
       />
       {error && <p className="error">{error}</p>}
       <button className="big" disabled={!text.trim() || sent}>
-        {sent ? 'Sent!' : 'Say it'}
+        {sent ? 'Sent!' : kind === 'plea' ? 'Enter plea' : 'Say it'}
       </button>
     </form>
   );
@@ -187,7 +187,13 @@ export function PromptWriter({ heading, hint, onAdded }: { heading?: string; hin
   );
 }
 
-function Writing({ you, kind }: { you: YouView; kind: RoundKind }) {
+/** An answer, with any [directions] for the voice shown as stage directions. */
+function AnswerText({ text }: { text: string }) {
+  if (text === '[answer hidden]') return <>{text}</>;
+  return <>{answerParts(text).map((p, i) => (p.direction ? <i key={i} className="direction">{p.text}</i> : <span key={i}>{p.text}</span>))}</>;
+}
+
+function Writing({ you, kind, voiced }: { you: YouView; kind: RoundKind; voiced: boolean }) {
   const next = you.prompts.find((p) => !p.answered);
   const done = you.prompts.filter((p) => p.answered).length;
   const [text, setText] = useState('');
@@ -252,6 +258,7 @@ function Writing({ you, kind }: { you: YouView; kind: RoundKind }) {
         }}
       />
       <p className="chars">{ANSWER_MAX - text.length}</p>
+      {voiced && <p className="tip">🎭 Direct the voice with brackets: <b>[whispers]</b> <b>[angry pirate]</b></p>}
       {error && <p className="error">{error}</p>}
       <button className="big" disabled={!text.trim() || sending}>
         Send it
@@ -280,7 +287,7 @@ function Voting({ room, you }: { room: RoomState; you: YouView | null }) {
             socket.emit('player:vote', { answerId: a.id });
           }}
         >
-          {a.text}
+          <AnswerText text={a.text} />
           {a.id === you.ownAnswerId && <small> (yours)</small>}
         </button>
       ))}
@@ -334,7 +341,7 @@ function FinalVoting({ room, you }: { room: RoomState; you: YouView }) {
         const own = a.id === you.ownAnswerId;
         return (
           <button key={a.id} disabled={own} className={`vote-btn vp ${own ? 'own' : ''} ${n ? 'picked' : ''}`} onClick={() => tap(a.id)}>
-            {a.text}
+            <AnswerText text={a.text} />
             {own && <small> (yours)</small>}
             {n > 0 && <span className="pips">{'●'.repeat(n)}</span>}
           </button>

@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { DEFAULT_MAX_PLAYERS, MAX_PLAYERS_LIMIT, MIN_PLAYERS, PROMPTS_EACH, type RoomSettings } from '@zinger/shared';
+import { DEFAULT_MAX_PLAYERS, MAX_PLAYERS_LIMIT, MIN_PLAYERS, PROMPTS_EACH, THEME_MAX, type RoomSettings } from '@zinger/shared';
 import { Win } from '../components/Win';
 import { audio } from '../audio';
 
 const SAVED = 'zr.settings';
+
+const MODE = 'zr.mode';
+const THEME_IDEAS = ['Harry Potter', 'Moral dilemmas', 'Office life', 'Reality TV', 'Outer space', 'Ancient Rome'];
 
 const PACK_NOTES: Record<RoomSettings['promptPack'], string> = {
   base: 'The built-in prompts',
@@ -24,8 +27,15 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
     bonusRound: true,
     finalRound: true,
     promptPack: 'base',
+    theme: '',
     ...JSON.parse(localStorage.getItem(SAVED) ?? '{}'),
   }));
+  const [themed, setThemed] = useState(() => localStorage.getItem(MODE) === 'theme');
+  const theme = s.theme.trim();
+  const pickMode = (on: boolean) => {
+    audio.sfx('ui_click', 0.6);
+    setThemed(on);
+  };
   const set = <K extends keyof RoomSettings>(k: K, v: RoomSettings[K]) => {
     audio.sfx('ui_click', 0.6);
     setS((o) => ({ ...o, [k]: v }));
@@ -36,10 +46,38 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
       <h1 className="logo">
         ZINGER <span>RING</span>
       </h1>
+      <div className="modes">
+        <button className={`mode ${themed ? '' : 'on'}`} onClick={() => pickMode(false)}>
+          <b>Regular game</b>
+          <small>A bit of everything</small>
+        </button>
+        <button className={`mode ${themed ? 'on' : ''}`} onClick={() => pickMode(true)}>
+          <b>Set a theme</b>
+          <small>Prompts, MC and look, all on one theme</small>
+        </button>
+      </div>
+      {themed && (
+        <div className="theme-pick">
+          <input
+            autoFocus
+            value={s.theme}
+            maxLength={THEME_MAX}
+            placeholder="Type any theme…"
+            aria-label="Theme"
+            onChange={(e) => setS((o) => ({ ...o, theme: e.target.value }))}
+          />
+          <div className="theme-ideas">
+            {THEME_IDEAS.map((t) => (
+              <button key={t} className={theme === t ? 'on' : ''} onClick={() => set('theme', t)}>{t}</button>
+            ))}
+          </div>
+        </div>
+      )}
       <Win title="Control Panel — zinger_ring.cfg" color="blue" className="panel">
         <Row label="Max players">
           <Stepper value={s.maxPlayers} min={MIN_PLAYERS} max={MAX_PLAYERS_LIMIT} onChange={(v) => set('maxPlayers', v)} />
         </Row>
+        {!themed && (
         <Row label={<>Prompts<small>{PACK_NOTES[s.promptPack]}</small></>}>
           <div className="seg">
             <button className={s.promptPack === 'base' ? 'on' : ''} onClick={() => set('promptPack', 'base')}>Base pack</button>
@@ -47,7 +85,8 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
             <button className={s.promptPack === 'custom' ? 'on' : ''} onClick={() => set('promptPack', 'custom')}>Custom</button>
           </div>
         </Row>
-        {s.promptPack === 'writeYourOwn' ? (
+        )}
+        {!themed && s.promptPack === 'writeYourOwn' ? (
           <Row label={<>Main rounds<small>Plays until every prompt has been used</small></>}>
             <span className="seg-note">Auto</span>
           </Row>
@@ -82,7 +121,7 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
         <Row label="Audience">
           <Toggle on={s.audience} onChange={(v) => set('audience', v)} />
         </Row>
-        <Row label="Random events">
+        <Row label={<>Random events<small>Improv, breaking news, court, callers, hot seat…</small></>}>
           <Toggle on={s.events} onChange={(v) => set('events', v)} />
         </Row>
         <Row label={<>Live MC<small>Claude writes the jokes, ElevenLabs does the voices</small></>}>
@@ -93,10 +132,11 @@ export function Settings({ disabled, error, onCreate, onHistory }: { disabled: b
       <div className="settings-actions">
       <button
         className="primary"
-        disabled={disabled}
+        disabled={disabled || (themed && !theme)}
         onClick={() => {
           localStorage.setItem(SAVED, JSON.stringify(s));
-          onCreate(s);
+          localStorage.setItem(MODE, themed ? 'theme' : 'regular');
+          onCreate(themed ? { ...s, theme, promptPack: 'base' } : { ...s, theme: '' });
         }}
       >
         Open the room

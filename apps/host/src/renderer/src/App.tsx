@@ -89,7 +89,7 @@ export function App() {
   const byId = new Map((room?.players ?? []).map((p) => [p.id, p]));
   return (
     <Stage>
-      <Desktop>
+      <Desktop look={room?.theme?.look ?? null}>
         {!connected && (
           <Win title="network.exe" color="orange" className="conn">
             Dialing up the game server…

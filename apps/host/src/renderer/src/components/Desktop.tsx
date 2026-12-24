@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import { themeVars, type ThemeLook } from '@zinger/shared';
 
 /** The pastel desktop everything sits on, with slow-drifting icons and sparkles. */
 const DECOR = [
@@ -13,13 +14,14 @@ const DECOR = [
   { k: 'cursor', x: 30, y: 92, d: 1.9 },
 ];
 
-export function Desktop({ children }: { children: ReactNode }) {
+/** Themed games swap the colours, the window style and the drifting icons. */
+export function Desktop({ children, look = null }: { children: ReactNode; look?: ThemeLook | null }) {
   return (
-    <div className="desktop">
+    <div className={`desktop ${look ? `themed theme-${look.style}` : ''}`} style={look ? (themeVars(look) as CSSProperties) : undefined}>
       <div className="desk-grid" />
       {DECOR.map((d, i) => (
         <div key={i} className={`decor decor-${d.k}`} style={{ left: `${d.x}%`, top: `${d.y}%`, animationDelay: `${-d.d * 2}s` }}>
-          <DecorIcon kind={d.k} />
+          {look?.icons.length ? <span className="decor-emoji">{look.icons[i % look.icons.length]}</span> : <DecorIcon kind={d.k} />}
         </div>
       ))}
       {children}

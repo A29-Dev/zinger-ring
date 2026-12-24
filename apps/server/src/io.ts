@@ -79,7 +79,7 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
     room.show = opts.show ?? null;
     room.ai = opts.ai ?? null;
     // Start on fresh prompts while people join, so even round one can use some.
-    if (room.phase === 'lobby') room.forgePrompts(12);
+    if (room.phase === 'lobby') void room.prepare();
     room.onCue = (cue) => {
       if (room.hostSocketId) io.to(room.hostSocketId).emit('show:cue', cue);
     };
@@ -114,6 +114,10 @@ export function attachIo(http: HttpServer, opts: IoOptions) {
       if (!tokenOk(p.data.hostToken, opts.hostToken)) return ack({ ok: false, error: 'Wrong host token' });
       const code = makeRoomCode((c) => rooms.has(c));
       const settings = RoomSettings.parse(p.data.settings);
+      if (settings.theme) {
+        if (failsWordList(settings.theme, settings.rating)) return ack({ ok: false, error: 'Try a different theme' });
+        settings.promptPack = 'base'; // a theme writes its own prompts
+      }
       const room = wire(new Room(code, settings, `${opts.publicUrl}/join/${code}`, broadcast, opts.store ?? null));
       room.hostSocketId = socket.id;
       rooms.set(code, room);

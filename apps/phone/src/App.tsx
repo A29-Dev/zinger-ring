@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { GAME_NAME, MIN_PLAYERS, NAME_MAX, PROMPTS_EACH, type Avatar, type Role, type RoomState, type YouView } from '@zinger/shared';
+import { GAME_NAME, MIN_PLAYERS, NAME_MAX, PROMPTS_EACH, type Avatar, type Role, themeVars, type RoomState, type YouView } from '@zinger/shared';
 import { GameScreen, PromptWriter } from './Game';
 import { deviceToken, socket, vibrate } from './socket';
 
@@ -39,6 +39,21 @@ export function App() {
   };
   const [connected, setConnected] = useState(socket.connected);
   const session = useRef<Session | null>(saved && (!urlCode || saved.code === urlCode) ? saved : null);
+
+  // Themed games recolour the phone too.
+  const look = room?.theme?.look ?? null;
+  const lookKey = look ? JSON.stringify(look) : '';
+  useEffect(() => {
+    if (!look) return;
+    const root = document.documentElement;
+    const vars = Object.entries(themeVars(look));
+    vars.forEach(([k, v]) => root.style.setProperty(k, v));
+    root.dataset.theme = look.style;
+    return () => {
+      vars.forEach(([k]) => root.style.removeProperty(k));
+      delete root.dataset.theme;
+    };
+  }, [lookKey]);
 
   const join = (s: Session, silent = false) => {
     setBusy(true);
@@ -151,6 +166,7 @@ export function App() {
 
   const self = room.players.find((p) => p.id === me.playerId);
   const enough = room.players.length >= MIN_PLAYERS;
+  const themeLoading = room.theme?.status === 'loading';
   return (
     <main className="screen">
       {!connected && <div className="banner">Reconnecting…</div>}
@@ -161,6 +177,7 @@ export function App() {
       {room.phase === 'lobby' ? (
         <section className="card center" data-title="lobby.exe">
           {self && <AvatarIcon avatar={self.avatar} size={96} />}
+          {room.theme && room.theme.status !== 'failed' && <p className="theme-tag">Tonight: {room.theme.look?.title ?? room.theme.name}</p>}
           {me.role === 'audience' ? (
             <p className="status">You're in the audience. You'll vote once the game starts.</p>
           ) : self?.isVip ? (
@@ -168,9 +185,9 @@ export function App() {
               <p className="vip">VIP</p>
               <p className="status">
                 {room.players.length} player{room.players.length === 1 ? '' : 's'} in.{' '}
-                {enough ? 'Start when everyone is here.' : `Need at least ${MIN_PLAYERS}.`}
+                {!enough ? `Need at least ${MIN_PLAYERS}.` : themeLoading ? 'Writing the theme…' : 'Start when everyone is here.'}
               </p>
-              <button className="big" disabled={!enough} onClick={() => { vibrate(40); socket.emit('player:startGame'); }}>
+              <button className="big" disabled={!enough || themeLoading} onClick={() => { vibrate(40); socket.emit('player:startGame'); }}>
                 Everybody's in
               </button>
             </>

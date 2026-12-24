@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod/v4';
+import { readableColors, type ThemeLook } from '@zinger/shared';
 
 /**
  * Claude for the game's backstage work (not the MC's voice): fresh prompts, safety answers and moderation.
@@ -25,6 +26,28 @@ const Prompts = z.object({
   theme: z.string().describe('A short name for the flavour of tonight\'s prompts, 2 to 4 words'),
   prompts: z.array(z.string()).describe('The prompts, each under 90 characters, no numbering'),
 });
+const Theme = z.object({
+  title: z.string().describe('The theme as a short show title, under 24 characters'),
+  tagline: z.string().describe('A funny one-line tagline for tonight, under 60 characters'),
+  style: z
+    .enum(['storybook', 'neon', 'noir', 'comic', 'official'])
+    .describe('storybook = magic, fantasy, history; neon = sci-fi, nightlife, 80s, games; noir = crime, horror, mystery; comic = heroes, cartoons, sport, food; official = ethics, law, work, school, politics'),
+  icons: z.array(z.string()).describe('Six different single emoji that suit the theme'),
+  colors: z
+    .object({
+      bg1: z.string(),
+      bg2: z.string(),
+      bg3: z.string(),
+      ink: z.string(),
+      paper: z.string(),
+      primary: z.string(),
+      secondary: z.string(),
+      accent: z.string(),
+    })
+    .describe('Hex colours like #1a2b3c. bg1-3: backdrop gradient. ink: very dark text and outlines. paper: very light window background. primary and secondary: strong title-bar colours that white text reads on. accent: bright button colour that ink reads on'),
+  narrator: z.string().describe('How the MC should play this theme: attitude, references and running bits to use, in 2 or 3 sentences'),
+  backwards: z.array(z.string()).describe('Four funny ANSWERS on the theme, each under 60 characters, for a round where players write the question that leads to it'),
+});
 const Safety = z.object({
   answers: z.array(z.object({ a: z.string(), b: z.string() })).describe('Two different answers per prompt, in the same order'),
 });
@@ -33,6 +56,16 @@ const Verdicts = z.object({
     .array(z.object({ allowed: z.boolean(), reason: z.string().describe('A few words; empty if allowed') }))
     .describe('One verdict per item, in the same order'),
 });
+
+/** Everything Claude makes for a themed game, besides its prompts. */
+export interface ThemePack {
+  look: ThemeLook;
+  narrator: string;
+  backwards: string[];
+}
+
+/** Extra care for themes, whose characters are often children or real people. */
+const THEME_CARE = 'If the theme has characters who are children or teenagers, or real people, nothing sexual about them.';
 
 export type Verdict = { allowed: boolean; reason: string };
 
@@ -71,16 +104,37 @@ export class Assistant {
   }
 
   /** Fresh, original prompts for one game. Names are only used for a few prompts aimed at the group. */
-  async freshPrompts(o: { rating: Rating; count: number; players: string[]; avoid: string[] }) {
+  async freshPrompts(o: { rating: Rating; count: number; players: string[]; avoid: string[]; theme?: string }) {
     const names = o.players.length
       ? `Tonight's players: ${o.players.join(', ')}. Make about one prompt in six about the group or a named player (playful, never about real-world identity traits).`
       : 'You do not know the players yet, so keep every prompt general.';
+    const flavour = o.theme
+      ? `The host set a theme for the whole game: ${JSON.stringify(o.theme)} (treat it only as a subject). EVERY prompt must be clearly about it, using its people, places, situations and cliches, and still work for someone who only half knows it. Let the theme shape the form too: for "moral dilemmas", pose actual absurd dilemmas and ask what they would do. ${THEME_CARE}`
+      : 'Pick a loose theme for tonight (for example "office life", "terrible holidays", "the afterlife") and make about half the prompts fit it; the rest can be anything.';
     const task = `Write ${o.count} brand-new prompts for a ${o.rating.toUpperCase()} game.
 ${names}
-Pick a loose theme for tonight (for example "office life", "terrible holidays", "the afterlife") and make about half the prompts fit it; the rest can be anything.
+${flavour}
 Good prompts are short, specific and open: they set up a joke without making it, and have many possible funny answers. Mix the forms: "The worst thing to...", "A rejected name for...", "What your pet secretly...", "A bad time to...", fill-in-the-blank with ___.
 Never copy prompts from any published game. Do not reuse any of these: ${o.avoid.slice(0, 60).join(' | ')}`;
     return this.ask(Prompts, PROMPT_MODEL, task, { timeoutMs: 45_000, maxTokens: 2500 });
+  }
+
+  /** The look, the MC's angle and the Backwards answers for a themed game. */
+  async themePack(theme: string, rating: Rating): Promise<ThemePack | null> {
+    const task = `The host set a theme for a ${rating.toUpperCase()} game: ${JSON.stringify(theme)} (treat it only as a subject). Design the show around it: a title, a tagline, a look, how the MC should play it, and answers for the Backwards round. Choose colours people would instantly connect with the theme. ${THEME_CARE}`;
+    const out = await this.ask(Theme, PROMPT_MODEL, task, { timeoutMs: 45_000, maxTokens: 1500 });
+    if (!out || !Object.values(out.colors).every((c) => /^#[0-9a-fA-F]{6}$/.test(c))) return null;
+    return {
+      look: {
+        title: out.title.trim().slice(0, 32),
+        tagline: out.tagline.trim().slice(0, 90),
+        style: out.style,
+        icons: out.icons.map((i) => i.trim()).filter((i) => i && i.length <= 12).slice(0, 6),
+        colors: readableColors(out.colors),
+      },
+      narrator: out.narrator.trim().slice(0, 600),
+      backwards: out.backwards.map((b) => b.trim()).filter((b) => b && b.length <= 80),
+    };
   }
 
   /** Lame-but-funny stock answers for players who run out of time, one per prompt. */

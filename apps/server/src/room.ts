@@ -4,7 +4,7 @@ import { BOT_ANSWERS, BOT_NAMES, SAFETY_ANSWERS } from './content/answers';
 import { PromptDeck } from './content/prompts';
 import { BotDriver } from './game/bots';
 import { Game, type GameRecord, type Seat } from './game/game';
-import type { Assistant } from './ai/assistant';
+import type { Assistant, ThemePack } from './ai/assistant';
 import { Director } from './show/director';
 import type { Voicebox } from './show/tts';
 import type { Writer } from './show/writer';
@@ -64,6 +64,9 @@ export class Room {
   /** Claude backstage: fresh prompts, safety answers, moderation. Set by the socket layer. */
   ai: Assistant | null = null;
   private forging = false;
+  /** Themed games: what Claude made, and whether it is ready to play. */
+  theme: ThemePack | null = null;
+  themeStatus: 'loading' | 'ready' | 'failed' = 'loading';
   /** Claude's safety answers by prompt, used up one at a time. */
   private safety = new Map<string, string[]>();
 
@@ -130,23 +133,55 @@ export class Room {
 
   // ---------- Claude backstage ----------
 
-  /** Ask Claude for fresh prompts in the background; they are dealt when they arrive. */
-  forgePrompts(count: number) {
-    if (!this.ai?.enabled || this.forging || this.settings.promptPack === 'writeYourOwn' || count <= 0) return;
+  /** Lobby opened: get this game's material ready while people join. */
+  prepare() {
+    if (this.settings.theme) return this.prepareTheme();
+    return this.forgePrompts(12);
+  }
+
+  /** A themed game waits in the lobby until its first prompts are written, so round one is always on theme. */
+  private async prepareTheme() {
+    const { theme, rating } = this.settings;
+    const pack = this.ai?.enabled ? this.ai.themePack(theme, rating).catch(() => null) : Promise.resolve(null);
+    void pack.then((p) => {
+      if (!p) return;
+      const { title, tagline } = p.look;
+      const ok = (t: string) => !failsWordList(t, rating);
+      this.theme = {
+        ...p,
+        look: { ...p.look, title: title && ok(title) ? title : theme, tagline: ok(tagline) ? tagline : '' },
+        backwards: p.backwards.filter(ok),
+      };
+      this.deck?.setBackwards(this.theme.backwards);
+      this.changed();
+    });
+    // One prompt each for round one, plus a couple spare.
+    const need = Math.max(12, this.settings.maxPlayers + 2);
+    const got = (await this.forgePrompts(need)) || (await this.forgePrompts(need));
+    await pack; // the look and the MC's angle should be there from the first line too
+    this.themeStatus = got ? 'ready' : 'failed';
+    this.changed();
+  }
+
+  /** Ask Claude for fresh prompts in the background; they are dealt when they arrive. Resolves to how many. */
+  async forgePrompts(count: number): Promise<number> {
+    if (!this.ai?.enabled || this.forging || this.settings.promptPack === 'writeYourOwn' || count <= 0) return 0;
     this.forging = true;
     const players = this.phase === 'lobby' ? [] : this.seated().filter((p) => !p.isBot).map((p) => p.name);
     const avoid = [...(this.deck?.usedPrompts() ?? []), ...this.pendingFresh.map((f) => f.toLowerCase())];
-    void this.ai
-      .freshPrompts({ rating: this.settings.rating, count, players, avoid })
+    return this.ai
+      .freshPrompts({ rating: this.settings.rating, count, players, avoid, theme: this.settings.theme || undefined })
       .then((out) => {
-        if (!out) return;
+        if (!out) return 0;
         const ok = out.prompts
           .map((t) => t.replace(/\s+/g, ' ').trim())
           .filter((t) => t.length >= 8 && t.length <= PROMPT_MAX && !failsWordList(t, this.settings.rating));
         if (this.deck) this.deck.addFresh(ok);
         else this.pendingFresh.push(...ok);
         if (process.env.SHOW_DEBUG) console.log(`[${this.code}] ${ok.length} fresh prompts (${out.theme})`);
+        return ok.length;
       })
+      .catch(() => 0)
       .finally(() => (this.forging = false));
   }
   /** Fresh prompts that arrived before the game (and its deck) existed. */
@@ -176,7 +211,7 @@ export class Room {
     if (g.phase === 'writing') this.prepareSafety();
     // During voting, top up fresh prompts for the rounds still to come.
     if (g.phase === 'voting' && g.kind === 'main' && (this.deck?.freshLeft() ?? 0) < this.seated().length + 1) {
-      this.forgePrompts(this.seated().length * 2 + 2);
+      void this.forgePrompts(this.seated().length * 2 + 2);
     }
   }
 
@@ -235,6 +270,7 @@ export class Room {
       players: this.playerRows(),
       usedPrompts: this.deck?.usedPrompts() ?? [],
       roomPrompts: this.roomPrompts,
+      theme: this.theme,
       game: this.game.toSnapshot(),
     };
   }
@@ -311,6 +347,8 @@ export class Room {
   ): Room {
     const room = new Room(snap.code, snap.settings, snap.joinUrl, onChange, store);
     room.show = show;
+    room.theme = snap.theme ?? null;
+    room.themeStatus = 'ready';
     room.makeDirector();
     room.phase = 'playing';
     room.gameId = gameId;
@@ -319,6 +357,7 @@ export class Room {
     room.roomPrompts = snap.roomPrompts ?? [];
     room.deck.addRoomPrompts(room.roomPrompts);
     if (room.library) room.deck.setLibrary(room.library);
+    room.deck.setBackwards(room.theme?.backwards ?? []);
     room.game = Game.restore(snap.settings, room.gameDeps(), snap.game);
     room.changed(); // let bots act on the restored phase
     return room;
@@ -358,6 +397,7 @@ export class Room {
 
   startGame(): boolean {
     if (this.phase !== 'lobby' || this.seated().length < 3) return false;
+    if (this.settings.theme && this.themeStatus === 'loading') return false;
     this.phase = 'playing';
     this.touch();
     this.gameId = randomUUID();
@@ -369,12 +409,13 @@ export class Room {
     this.deck.addRoomPrompts(this.roomPrompts);
     if (this.settings.promptPack === 'custom' && this.library) this.deck.setLibrary(this.library);
     this.deck.addFresh(this.pendingFresh.splice(0));
+    this.deck.setBackwards(this.theme?.backwards ?? []);
     this.makeDirector();
     this.game = new Game(this.settings, this.gameDeps());
     this.game.start();
     // Prompts written for these players, for the rounds after the first.
     const rounds = this.settings.mainRounds === 'unlimited' ? 2 : this.settings.mainRounds;
-    this.forgePrompts(Math.min(40, this.seated().length * Math.max(1, rounds - 1) + 2));
+    void this.forgePrompts(Math.min(40, this.seated().length * Math.max(1, rounds - 1) + 2));
     if (this.game.phase === 'promptWriting') {
       this.botsWritePrompts();
       // Lobby prompts may already cover everyone.
@@ -395,6 +436,7 @@ export class Room {
               emit: (cue) => this.onCue(cue),
               flush: () => this.onFlush(),
               hostOnline: () => this.hostSocketId !== null,
+              theme: () => (this.settings.theme ? { name: this.settings.theme, notes: this.theme?.narrator ?? '' } : null),
             },
             this.show.voice,
             this.show.writer,
@@ -410,6 +452,7 @@ export class Room {
         this.seats().filter((s) => s.isBot),
         this.settings.answerSeconds,
       );
+      this.director?.warmReads();
     }
     this.onChange(this);
   }
@@ -513,6 +556,7 @@ export class Room {
       joinUrl: this.joinUrl,
       promptCounts: Object.fromEntries(this.seated().map((p) => [p.id, this.promptsBy(p.id)])),
       libraryCount: this.library ? this.library.filter((l) => this.settings.rating === 'adult' || l.rating === 'family').length : null,
+      theme: this.settings.theme ? { name: this.settings.theme, status: this.themeStatus, look: this.theme?.look ?? null } : null,
       game: this.game?.view() ?? null,
     };
   }

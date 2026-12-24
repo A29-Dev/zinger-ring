@@ -43,6 +43,65 @@ describe('word lists', () => {
   });
 });
 
+const look = {
+  title: 'Wizard School',
+  tagline: 'Detention for everyone',
+  style: 'storybook' as const,
+  icons: ['🪄'],
+  colors: { bg1: '#101030', bg2: '#202050', bg3: '#303070', ink: '#101010', paper: '#fffaf0', primary: '#7a1020', secondary: '#806010', accent: '#ffd040' },
+};
+
+describe('themed games', () => {
+  const themed = (over: Partial<Assistant> = {}) => {
+    const asked: (string | undefined)[] = [];
+    const ai = fakeAi({
+      freshPrompts: async ({ count, theme }: { count: number; theme?: string }) => {
+        asked.push(theme);
+        return { theme: 'x', prompts: Array.from({ length: count }, (_, i) => `Wizard prompt ${asked.length}-${i}`) };
+      },
+      themePack: async () => ({ look, narrator: 'Be a wizard', backwards: ['A cursed sock'] }),
+      ...over,
+    } as Partial<Assistant>);
+    const room = new Room('BCDF', RoomSettings.parse({ theme: 'Harry Potter', mainRounds: 2 }), 'x');
+    room.ai = ai;
+    room.addBots(4);
+    return { room, asked };
+  };
+
+  it('waits for the theme, then deals only themed prompts', async () => {
+    const { room, asked } = themed();
+    void room.prepare();
+    expect(room.toState().theme).toMatchObject({ name: 'Harry Potter', status: 'loading' });
+    expect(room.startGame()).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(room.toState().theme).toMatchObject({ status: 'ready', look: { title: 'Wizard School' } });
+    expect(room.startGame()).toBe(true);
+    expect(promptsNow(room).every((p) => p.startsWith('Wizard prompt'))).toBe(true);
+    expect(room.snapshot()!.theme?.look.title).toBe('Wizard School');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked.length).toBeGreaterThan(1);
+    expect(asked.every((t) => t === 'Harry Potter')).toBe(true); // later batches too
+    room.close();
+  });
+
+  it('still plays, with regular prompts, when Claude cannot write the theme', async () => {
+    const { room } = themed({ freshPrompts: async () => null, themePack: async () => null } as Partial<Assistant>);
+    void room.prepare();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(room.toState().theme).toEqual({ name: 'Harry Potter', status: 'failed', look: null });
+    expect(room.startGame()).toBe(true);
+    room.close();
+  });
+
+  it('leaves regular games alone', async () => {
+    const { room } = table();
+    void room.prepare();
+    expect(room.toState().theme).toBeNull();
+    expect(room.startGame()).toBe(true);
+    room.close();
+  });
+});
+
 describe('Claude backstage', () => {
   it('deals fresh prompts made in the lobby in round one', async () => {
     const { room } = table();

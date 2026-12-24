@@ -26,6 +26,10 @@ const LINES = {
   win: ['{name} takes it! Clearly the funnier human, at least for the next ninety seconds.', 'And {name} wins that one. The crowd has spoken, and the crowd has questionable taste.'],
   scores: ["Let's check the scoreboard and see who should be worried.", 'Scores! Look upon them and despair.'],
   finale: ['{name} wins Zinger Ring! Bow down, peasants. That was disgraceful, and I mean that as a compliment.'],
+  verdict: [
+    'Guilty! {name}, you are sentenced to read that answer out loud at every wedding you attend.',
+    'The court finds {name} guilty of crimes against comedy. Take them away, and take the answer with them.',
+  ],
   hotSeatReact: ['{name}, I have no idea what that means and I am choosing to respect it.', 'Wow. Okay. {name} said that out loud. Moving on before HR hears.'],
 } as const;
 

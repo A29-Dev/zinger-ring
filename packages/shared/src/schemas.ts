@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RoomTheme, THEME_MAX } from './theme';
 import { DEFAULT_MAX_PLAYERS, MAX_PLAYERS_LIMIT, MIN_PLAYERS, ROOM_CODE_LENGTH } from './constants';
 
 export const RoomCode = z
@@ -33,6 +34,11 @@ export const RoomSettings = z.object({
   /** Everyone answers one prompt and spreads votes: big points, then the winner. */
   finalRound: z.boolean().default(true),
   promptPack: PromptPack.default('base'),
+  /** A theme for the whole game ("Harry Potter", "moral dilemmas"): prompts, MC and look. Empty = regular game. */
+  theme: z
+    .string()
+    .transform((s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim().slice(0, THEME_MAX))
+    .default(''),
 });
 export type RoomSettings = z.infer<typeof RoomSettings>;
 
@@ -70,6 +76,8 @@ export const RoomState = z.object({
   promptCounts: z.record(z.number().int()),
   /** Prompts in the group's saved library (the Custom pack), or null if unknown. */
   libraryCount: z.number().int().nullable(),
+  /** Set in themed games. */
+  theme: RoomTheme.nullable(),
   game: z.lazy(() => GameView).nullable(),
 });
 export type RoomState = z.infer<typeof RoomState>;
@@ -161,7 +169,7 @@ export const YouView = z.object({
 });
 export type YouView = z.infer<typeof YouView>;
 
-export const HotSeatKind = z.enum(['word', 'opinion']);
+export const HotSeatKind = z.enum(['word', 'opinion', 'plea']);
 export type HotSeatKind = z.infer<typeof HotSeatKind>;
 export const HOT_SEAT_MAX = 60;
 
@@ -178,6 +186,10 @@ export type HotSeatView = z.infer<typeof HotSeatView>;
 
 // ---------- the show (MC audio) ----------
 
+/** The random events the MC can spring on a matchup. */
+export const ShowEvent = z.enum(['improv', 'news', 'advert', 'caller', 'fanMail', 'court']);
+export type ShowEvent = z.infer<typeof ShowEvent>;
+
 export const CueItem = z.discriminatedUnion('type', [
   /** A spoken line. `speaker` is the MC's name or an improv character's. */
   z.object({ type: z.literal('voice'), url: z.string(), speaker: z.string(), text: z.string(), mc: z.boolean() }),
@@ -188,6 +200,8 @@ export const CueItem = z.discriminatedUnion('type', [
     title: z.string(),
     cast: z.array(z.object({ name: z.string(), blurb: z.string() })),
     lines: z.array(z.object({ speaker: z.string(), text: z.string() })),
+    /** Which event this is, for its on-screen look. */
+    event: ShowEvent.optional(),
   }),
   /** A sound effect generated for this moment. */
   z.object({ type: z.literal('sfx'), url: z.string(), label: z.string() }),
@@ -198,7 +212,7 @@ export type CueItem = z.infer<typeof CueItem>;
 
 export const Cue = z.object({
   id: z.string(),
-  kind: z.enum(['open', 'roundIntro', 'read', 'reaction', 'improv', 'hotSeat', 'hotSeatReact', 'scores', 'finale']),
+  kind: z.enum(['open', 'roundIntro', 'read', 'reaction', 'improv', 'event', 'hotSeat', 'hotSeatReact', 'scores', 'finale']),
   /** Items play in order; the host reports back with host:cueDone when the last one ends. */
   items: z.array(CueItem),
 });
